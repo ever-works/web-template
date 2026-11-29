@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Menu, X } from 'lucide-react';
 import { siteConfig, type NavItem } from '@/lib/site.config';
 import { liveLinks } from '@/lib/sections';
-import { MAX_HEADER_LINKS, withPageLinks } from '@/lib/nav';
+import { HEADER_LIMITS, withPageLinks } from '@/lib/nav';
 import { Container } from '@/components/ui/container';
 import { ButtonLink } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -18,7 +18,7 @@ import { ThemeToggle } from '@/components/theme-toggle';
 export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
   const [open, setOpen] = useState(false);
   const configNav = liveLinks(siteConfig.nav);
-  const nav = withPageLinks(configNav, pages, MAX_HEADER_LINKS);
+  const nav = withPageLinks(configNav, pages, HEADER_LIMITS);
   const menu = withPageLinks(configNav, pages);
   const pageHrefs = new Set(pages.map((page) => page.href));
   // Page titles have no fixed length: with page links in it, the nav shows
@@ -26,12 +26,12 @@ export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
   // instead of pushing the logo or the buttons out of the header.
   const wide = nav.length > configNav.length;
   const base = 'text-sm text-muted-foreground transition-colors hover:text-foreground';
-  // Only a long page title gives way (truncated, full title on hover); every
-  // other link keeps its width so short labels are never cut.
+  // Page links that do fit are limited by `HEADER_LIMITS`; as a safety net
+  // for wide glyphs they may still shrink (truncated, full title on hover).
+  // Other links keep their width.
   const linkClass = (item: NavItem) => {
     if (!wide) return base;
-    if (pageHrefs.has(item.href) && item.label.length > 20)
-      return `min-w-0 max-w-40 truncate ${base}`;
+    if (pageHrefs.has(item.href)) return `min-w-0 max-w-40 truncate ${base}`;
     return `shrink-0 whitespace-nowrap ${base}`;
   };
 
