@@ -62,16 +62,22 @@ export function getPost(slug: string): Post | null {
   }
 }
 
+/** The `YYYY-MM-DD` a post date starts with, if any (for `<time dateTime>`). */
+export function isoDay(date: string): string | undefined {
+  return /^\d{4}-\d{2}-\d{2}/.exec(date)?.[0];
+}
+
 export function formatDate(date: string): string {
   if (!date) return '';
-  const d = new Date(date);
+  // A date that starts with `YYYY-MM-DD` shows that day, formatted in UTC, so
+  // it is the same day whatever the server's time zone.
+  const day = isoDay(date);
+  const d = new Date(day ?? date);
   if (Number.isNaN(d.getTime())) return date;
-  // A bare `YYYY-MM-DD` is midnight UTC: format it in UTC so it shows the same day everywhere.
-  const timeZone = /^\d{4}-\d{2}-\d{2}$/.test(date) ? 'UTC' : undefined;
   return d.toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
-    timeZone
+    timeZone: day ? 'UTC' : undefined
   });
 }

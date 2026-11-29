@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
-import { getAllPosts, formatDate } from '@/lib/blog';
+import { getAllPosts, formatDate, isoDay } from '@/lib/blog';
 import { Container } from '@/components/ui/container';
 import { cn } from '@/lib/utils';
 
@@ -37,29 +37,35 @@ export function LatestPosts() {
             posts.length === 2 ? 'md:grid-cols-2' : posts.length > 2 && 'md:grid-cols-3'
           )}
         >
-          {posts.map((post) => (
-            <Link
-              key={post.slug}
-              href={`/blog/${post.slug}`}
-              data-component="post-card"
-              className="group flex flex-col rounded-2xl border border-border bg-card p-6 transition-shadow hover:shadow-md"
-            >
-              {post.date && (
-                <time
-                  dateTime={/^\d{4}-\d{2}-\d{2}/.test(post.date) ? post.date : undefined}
-                  className="text-sm text-muted-foreground"
-                >
-                  {formatDate(post.date)}
-                </time>
-              )}
-              <h3 className="mt-2 text-lg font-semibold group-hover:text-primary">{post.title}</h3>
-              {post.description && (
-                <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">
-                  {post.description}
-                </p>
-              )}
-            </Link>
-          ))}
+          {posts.map((post) => {
+            const day = isoDay(post.date);
+            return (
+              <Link
+                key={post.slug}
+                href={`/blog/${post.slug}`}
+                data-component="post-card"
+                className="group flex flex-col rounded-2xl border border-border bg-card p-6 transition-shadow hover:shadow-md"
+              >
+                {day ? (
+                  <time dateTime={day} className="text-sm text-muted-foreground">
+                    {formatDate(post.date)}
+                  </time>
+                ) : (
+                  post.date && (
+                    <span className="text-sm text-muted-foreground">{formatDate(post.date)}</span>
+                  )
+                )}
+                <h3 className="mt-2 text-lg font-semibold group-hover:text-primary">
+                  {post.title}
+                </h3>
+                {post.description && (
+                  <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">
+                    {post.description}
+                  </p>
+                )}
+              </Link>
+            );
+          })}
         </div>
       </Container>
     </section>
