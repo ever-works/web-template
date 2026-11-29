@@ -1,5 +1,6 @@
 import { ArrowRight } from 'lucide-react';
 import { siteConfig } from '@/lib/site.config';
+import { isLiveHref } from '@/lib/sections';
 import { Container } from '@/components/ui/container';
 import { ButtonLink } from '@/components/ui/button';
 
@@ -27,7 +28,7 @@ export function Hero() {
             {hero.primary.label}
             <ArrowRight className="h-4 w-4" />
           </ButtonLink>
-          {hero.secondary && (
+          {hero.secondary && isLiveHref(hero.secondary.href) && (
             <ButtonLink href={hero.secondary.href} size="lg" variant="secondary">
               {hero.secondary.label}
             </ButtonLink>

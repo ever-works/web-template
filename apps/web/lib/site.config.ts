@@ -44,6 +44,25 @@ export interface Faq {
   answer: string;
 }
 
+export interface AboutValue {
+  title: string;
+  description: string;
+}
+
+/**
+ * Copy for the About page (`/about`). Optional: when it is left out, the page
+ * shows the template's built-in story (see `lib/about.ts`).
+ */
+export interface AboutPage {
+  /** Small line above the title, e.g. "Our story". */
+  eyebrow?: string;
+  title: string;
+  /** One entry per paragraph. */
+  body: string[];
+  /** Shown as cards under the story; leave empty to show none. */
+  values?: AboutValue[];
+}
+
 export interface SiteConfig {
   name: string;
   domain: string;
@@ -67,6 +86,7 @@ export interface SiteConfig {
   testimonials: { eyebrow: string; title: string; items: Testimonial[] };
   faq: { title: string; items: Faq[] };
   finalCta: { title: string; subtitle: string; primary: { label: string; href: string } };
+  about?: AboutPage;
   footer: {
     columns: { title: string; links: NavItem[] }[];
     social: { label: string; href: string }[];

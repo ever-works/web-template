@@ -15,7 +15,8 @@ marketing site you can rebrand in minutes.
 
 - **Landing page** composed of ready-made sections: hero, logo cloud, features, how-it-works,
   testimonials, pricing, FAQ, and a final CTA.
-- **Pages**: Home, About, Pricing, Contact (with a form), and a Markdown-powered **Blog**.
+- **Pages**: Home, About, Pricing, Contact (with a form), a Markdown-powered **Blog**, and any
+  number of Markdown **pages** (`content/pages`).
 - **One config to rebrand everything** — `apps/web/lib/site.config.ts` holds all copy, navigation,
   pricing, testimonials, and footer. Edit it (by hand or via Ever Works AI generation) and the whole
   site updates.
@@ -50,10 +51,18 @@ pnpm --filter @ever-works/web start
 ## Customize
 
 1. Edit **`apps/web/lib/site.config.ts`** — name, tagline, nav, hero, features, pricing, FAQ, footer.
+   The About page reads the optional `about` block (`eyebrow`, `title`, `body` paragraphs, `values`
+   cards); leave it out to keep the built-in story. Home sections are optional: leave `logos`,
+   `features.items`, `steps.items`, `testimonials.items`, `pricing.plans` or `faq.items` empty and that
+   section is not shown (`/pricing` returns 404 when it has neither plans nor FAQs).
 2. Adjust the design tokens (colors, radius, fonts) in **`apps/web/app/globals.css`** (`@theme`).
 3. Add blog posts as Markdown files in **`apps/web/content/blog/`** (frontmatter: `title`,
-   `description`, `date`, `author`).
-4. Wire the contact form in **`apps/web/components/contact-form.tsx`** to your email/endpoint.
+   `description`, `date`, `author`). When there are posts, the home page shows the three newest
+   under "Latest posts"; with none, the section is not shown.
+4. Add pages as Markdown files in **`apps/web/content/pages/`** (frontmatter: `title`,
+   `description`, optional numeric `order`). Each one is published at `/pages/<file name>`, listed in
+   the footer under "Pages" and, as far as there is room, in the header menu.
+5. Wire the contact form in **`apps/web/components/contact-form.tsx`** to your email/endpoint.
 
 ## Deploy
 

@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 
 export function Pricing() {
   const { pricing } = siteConfig;
+  if (!pricing?.plans?.length) return null;
   return (
     <section id="pricing" data-component="pricing" className="py-24 sm:py-28">
       <Container>

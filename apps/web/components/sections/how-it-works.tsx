@@ -3,6 +3,7 @@ import { Container } from '@/components/ui/container';
 
 export function HowItWorks() {
   const { steps } = siteConfig;
+  if (!steps?.items?.length) return null;
   return (
     <section id="how-it-works" data-component="how-it-works" className="py-24 sm:py-28">
       <Container>
