@@ -17,7 +17,7 @@ export function SiteFooter() {
       <Container className="py-14">
         <div
           className={
-            columns.length === 4
+            pageLinks.length > 0 && columns.length === 4
               ? 'grid gap-10 md:grid-cols-[1.5fr_repeat(4,1fr)]'
               : 'grid gap-10 md:grid-cols-[1.5fr_repeat(3,1fr)]'
           }
@@ -32,8 +32,8 @@ export function SiteFooter() {
             <p className="mt-4 max-w-xs text-sm text-muted-foreground">{siteConfig.description}</p>
           </div>
 
-          {columns.map((col) => (
-            <div key={col.title}>
+          {columns.map((col, i) => (
+            <div key={`${i}-${col.title}`}>
               <h3 className="text-sm font-semibold">{col.title}</h3>
               <ul className="mt-4 space-y-3">
                 {col.links.map((link) => (

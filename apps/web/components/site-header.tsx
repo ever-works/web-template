@@ -21,13 +21,19 @@ export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
   const nav = withPageLinks(configNav, pages, MAX_HEADER_LINKS);
   const menu = withPageLinks(configNav, pages);
   const pageHrefs = new Set(pages.map((page) => page.href));
-  // More than four inline links do not fit next to the logo and buttons on a
-  // tablet, so a longer nav moves inline only from the `lg` breakpoint.
-  const wide = nav.length > 4;
-  const linkClass = (href: string) =>
-    pageHrefs.has(href)
-      ? 'max-w-40 truncate text-sm text-muted-foreground transition-colors hover:text-foreground'
-      : 'text-sm text-muted-foreground transition-colors hover:text-foreground';
+  // Page titles have no fixed length: with page links in it, the nav shows
+  // inline only from the `lg` breakpoint and may shrink (page links truncate)
+  // instead of pushing the logo or the buttons out of the header.
+  const wide = nav.length > configNav.length;
+  const base = 'text-sm text-muted-foreground transition-colors hover:text-foreground';
+  // Only a long page title gives way (truncated, full title on hover); every
+  // other link keeps its width so short labels are never cut.
+  const linkClass = (item: NavItem) => {
+    if (!wide) return base;
+    if (pageHrefs.has(item.href) && item.label.length > 20)
+      return `min-w-0 max-w-40 truncate ${base}`;
+    return `shrink-0 whitespace-nowrap ${base}`;
+  };
 
   return (
     <header
@@ -35,7 +41,14 @@ export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
       className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md"
     >
       <Container className="flex h-16 items-center justify-between">
-        <Link href="/" className="flex items-center gap-2 font-semibold">
+        <Link
+          href="/"
+          className={
+            wide
+              ? 'flex shrink-0 items-center gap-2 font-semibold'
+              : 'flex items-center gap-2 font-semibold'
+          }
+        >
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-foreground">
             {siteConfig.name.charAt(0)}
           </span>
@@ -44,7 +57,9 @@ export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
 
         <nav
           className={
-            wide ? 'hidden items-center gap-8 lg:flex' : 'hidden items-center gap-8 md:flex'
+            wide
+              ? 'hidden min-w-0 items-center gap-6 px-6 lg:flex'
+              : 'hidden items-center gap-8 md:flex'
           }
         >
           {nav.map((item) => (
@@ -52,7 +67,7 @@ export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
               key={item.href}
               href={item.href}
               title={pageHrefs.has(item.href) ? item.label : undefined}
-              className={linkClass(item.href)}
+              className={linkClass(item)}
             >
               {item.label}
             </Link>
@@ -61,7 +76,9 @@ export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
 
         <div
           className={
-            wide ? 'hidden items-center gap-2 lg:flex' : 'hidden items-center gap-2 md:flex'
+            wide
+              ? 'hidden shrink-0 items-center gap-2 lg:flex'
+              : 'hidden items-center gap-2 md:flex'
           }
         >
           <ThemeToggle />
