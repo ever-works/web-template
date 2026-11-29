@@ -9,6 +9,7 @@
 // Variables (see .env.example):
 //   DATA_REPOSITORY  https clone URL, or `owner/repo` on GitHub. Never put a
 //                    token in it: it is a build argument, not a secret.
+//                    (Plain http is accepted for localhost only, for tests.)
 //   GH_TOKEN         read token for a private repository on GitHub; it is only
 //                    ever sent to https://github.com and never logged.
 //   EVER_WORKS_SITE_GIT_TOKEN_URL + EVER_WORKS_SITE_GIT_TOKEN_SECRET
@@ -18,6 +19,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { loadEnvConfig } = require('@next/env');
 const git = require('isomorphic-git');
 const http = require('isomorphic-git/http/node');
@@ -25,6 +27,13 @@ const { resolveSiteGitToken, isGitHubRemote, gitHubOnlyOnAuth } = require('./sit
 
 const APP_DIR = path.join(__dirname, '..');
 const CONTENT_DIR = path.join(APP_DIR, '.content');
+/**
+ * Written into the checkout's `.git` folder once a fetch is complete: the
+ * build reads `.content/` only when this names the current DATA_REPOSITORY
+ * (lib/data-repository.ts), so a checkout left by an earlier build, or by a
+ * build of another repository, is never read as the current one.
+ */
+const SOURCE_MARKER = path.join('.git', 'web-template-source.json');
 /** A fetch that hangs must not hold the build: give up after three minutes. */
 const FETCH_TIMEOUT_MS = 3 * 60 * 1000;
 const PREFIX = '[data-repository]';
@@ -33,13 +42,13 @@ const PREFIX = '[data-repository]';
 loadEnvConfig(APP_DIR, process.env.npm_lifecycle_event === 'predev');
 
 const raw = (process.env.DATA_REPOSITORY || '').trim();
-/** Values that must never reach the log. */
-const secrets = new Set([raw]);
+/** Text that must never reach the log, and what to print instead. */
+const redactions = new Map();
 
 function scrub(text) {
   let out = String(text);
-  for (const secret of secrets) {
-    if (secret) out = out.split(secret).join('***');
+  for (const [secret, replacement] of redactions) {
+    if (secret) out = out.split(secret).join(replacement);
   }
   // Credentials written into any URL.
   return out.replace(/\/\/[^/\s@]+@/g, '//***@');
@@ -53,13 +62,49 @@ function warn(message) {
   console.warn(`${PREFIX} ${scrub(message)}`);
 }
 
-function remove(dir) {
-  fs.rmSync(dir, { recursive: true, force: true });
+/** Best effort: a folder that cannot be removed (held open on Windows) is reported, not fatal. */
+function remove(target) {
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+    return true;
+  } catch (error) {
+    warn(`Could not remove ${path.relative(APP_DIR, target)} (${reason(error)}).`);
+    return false;
+  }
 }
 
-/** An https clone URL for DATA_REPOSITORY, or null when it names none. */
+/**
+ * No checkout for the build to read. The marker goes first: if the folder
+ * itself cannot be removed, the build still does not read it.
+ */
+function removeCheckout() {
+  remove(path.join(CONTENT_DIR, SOURCE_MARKER));
+  remove(CONTENT_DIR);
+}
+
+/** Staging folders left by an interrupted fetch. */
+function removeStaging() {
+  let names = [];
+  try {
+    names = fs.readdirSync(APP_DIR).filter((name) => name.startsWith('.content.tmp-'));
+  } catch {
+    // Nothing to clean.
+  }
+  for (const name of names) remove(path.join(APP_DIR, name));
+}
+
+/** What the build compares with the marker: a hash, so the file holds no URL. */
+function sourceId(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * An https clone URL for DATA_REPOSITORY (`owner/repo` and
+ * `git@github.com:owner/repo` mean GitHub), or null when it names none.
+ */
 function cloneUrl(value) {
-  if (/^https?:\/\//i.test(value)) return value;
+  if (/^https:\/\//i.test(value)) return value;
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//i.test(value)) return value;
   const ssh = /^git@github\.com:([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(value);
   if (ssh) return `https://github.com/${ssh[1]}`;
   if (/^[\w.-]+\/[\w.-]+$/.test(value)) return `https://github.com/${value}`;
@@ -83,24 +128,35 @@ function reason(error) {
   return code && !message.startsWith(code) ? `${code}: ${message}` : message;
 }
 
+// Never fail the build over the data repository, whatever goes wrong.
+function giveUp(error) {
+  removeCheckout();
+  warn(`Data repository step failed (${reason(error)}): building with the committed content.`);
+  process.exit(0);
+}
+process.on('uncaughtException', giveUp);
+process.on('unhandledRejection', giveUp);
+
 async function main() {
+  removeStaging();
+  // Whatever happens next, no checkout from an earlier build survives it.
+  removeCheckout();
   if (!raw) {
-    remove(CONTENT_DIR);
     info('DATA_REPOSITORY is not set: building with the committed content.');
     return;
   }
   const url = cloneUrl(raw);
   if (!url) {
-    remove(CONTENT_DIR);
     warn(
       'DATA_REPOSITORY is neither an https clone URL nor owner/repo: building with the committed content.'
     );
     return;
   }
-  secrets.add(url);
+  // A full URL may carry credentials or a query: print it as host + path.
+  if (raw.includes('://')) redactions.set(raw, describe(url));
 
   const token = await resolveSiteGitToken();
-  secrets.add(token);
+  redactions.set(token, '***');
   if (token && !isGitHubRemote(url)) {
     warn('DATA_REPOSITORY is not a plain https://github.com URL: the token is not sent to it.');
   }
@@ -108,12 +164,11 @@ async function main() {
   // Into a fresh folder, moved into place only once complete, so a failed or
   // interrupted fetch never leaves a half checkout for the build to read.
   const staging = `${CONTENT_DIR}.tmp-${process.pid}`;
-  remove(staging);
   let done = false;
   const timer = setTimeout(() => {
     if (done) process.exit(0);
     remove(staging);
-    remove(CONTENT_DIR);
+    removeCheckout();
     warn(
       `Fetching ${describe(url)} took over ${FETCH_TIMEOUT_MS / 1000}s: building with the committed content.`
     );
@@ -133,12 +188,15 @@ async function main() {
       onAuth: token ? gitHubOnlyOnAuth(token) : undefined
     });
     const commit = await git.resolveRef({ fs, dir: staging, ref: 'HEAD' });
-    remove(CONTENT_DIR);
+    fs.writeFileSync(
+      path.join(staging, SOURCE_MARKER),
+      JSON.stringify({ source: sourceId(raw), commit })
+    );
     fs.renameSync(staging, CONTENT_DIR);
     info(`Fetched ${describe(url)} at ${commit.slice(0, 12)} into .content/.`);
   } catch (error) {
     remove(staging);
-    remove(CONTENT_DIR);
+    removeCheckout();
     // GitHub answers 401 (or 404) for a private repository fetched without a token.
     const status = error && error.data && error.data.statusCode;
     const hint =
@@ -152,8 +210,4 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  // Never fail the build over the data repository.
-  remove(CONTENT_DIR);
-  warn(`Data repository step failed (${reason(error)}): building with the committed content.`);
-});
+main().catch(giveUp);

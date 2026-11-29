@@ -74,7 +74,7 @@ Works Work's data repository feeds the site: `pnpm build` and `pnpm dev` first f
 
 | Variable | |
 |---|---|
-| `DATA_REPOSITORY` | An https clone URL (`https://github.com/<owner>/<repo>`) or `<owner>/<repo>` on GitHub. Never put a token in it. |
+| `DATA_REPOSITORY` | An https clone URL (`https://github.com/<owner>/<repo>`) or `<owner>/<repo>` on GitHub (plain `http` only for `localhost`). Never put a token in it. |
 | `GH_TOKEN` | A read token for a private repository on GitHub. It is only sent to `https://github.com` and never logged. |
 | `EVER_WORKS_SITE_GIT_TOKEN_URL`, `EVER_WORKS_SITE_GIT_TOKEN_SECRET` | The Ever Works token broker, used instead of `GH_TOKEN` when both are set. |
 
@@ -94,8 +94,18 @@ What the build reads:
 When the repository cannot be fetched (unreachable, private without a token, not a URL), has no
 usable `site.yml`, or holds an entry that cannot be read, the build still succeeds with the committed
 files and logs why, each line starting with `[data-repository]`. The build reads the repository's
-default branch; a link that points outside the checkout is never read. With the `Dockerfile`, pass
-`--build-arg DATA_REPOSITORY=...` and the token as a BuildKit secret (`--secret id=gh_token,...`).
+default branch; a link that points outside the checkout (or into its `.git` folder) is never read.
+Build with `pnpm build` (or `pnpm dev`): it fetches the repository first. A bare `next build` reads
+only a checkout that `pnpm build` fetched for the same `DATA_REPOSITORY`.
+
+Copy in components comes from `siteConfig` in `@/lib/site` (not `@/lib/site.config`), so a new
+component that shows copy should import it from there.
+
+With the `Dockerfile`, pass `--build-arg DATA_REPOSITORY=...` and the token as a BuildKit secret:
+`--secret id=gh_token,env=GH_TOKEN`, or the broker pair as `site_git_token_url` and
+`site_git_token_secret`. Docker cannot see a change in the data repository itself: on a builder with
+a layer cache, also pass `--build-arg DATA_REPOSITORY_REF=<commit>` (or `--no-cache-filter
+installer`), or an unchanged site repository can reuse an earlier build with older content.
 
 ## Deploy
 

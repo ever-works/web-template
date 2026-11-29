@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { parse as parseYaml } from 'yaml';
@@ -26,6 +27,13 @@ import type { SiteConfig } from './site.config';
  * checkout is not copied into the server bundle.
  */
 export const DATA_REPOSITORY_DIR = path.join(/* turbopackIgnore: true */ process.cwd(), '.content');
+
+/**
+ * Written by `scripts/clone.cjs` into the checkout's `.git` folder once a
+ * fetch is complete: `{ source, commit }`, `source` being the SHA-256 of
+ * the `DATA_REPOSITORY` value it fetched.
+ */
+const SOURCE_MARKER = path.join('.git', 'web-template-source.json');
 
 /** The copy file of a content Work. */
 const SITE_FILE = 'site.yml';
@@ -95,20 +103,27 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /**
  * The real checkout directory, or null when the build does not use one:
  * `DATA_REPOSITORY` unset (a checkout left from an earlier build is then
- * ignored) or set but not checked out.
+ * ignored), or no complete fetch of this `DATA_REPOSITORY` (the fetch
+ * failed, did not run, or fetched another repository).
  */
 function checkoutRoot(): string | null {
-  if (!process.env.DATA_REPOSITORY?.trim()) return null;
+  const value = process.env.DATA_REPOSITORY?.trim();
+  if (!value) return null;
   try {
     const root = fs.realpathSync(/* turbopackIgnore: true */ DATA_REPOSITORY_DIR);
-    if (fs.statSync(/* turbopackIgnore: true */ root).isDirectory()) return root;
+    const marker = path.join(/* turbopackIgnore: true */ root, SOURCE_MARKER);
+    if (fs.lstatSync(/* turbopackIgnore: true */ marker).isFile()) {
+      const { source } = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ marker, 'utf8'));
+      if (source === crypto.createHash('sha256').update(value).digest('hex')) return root;
+    }
   } catch {
-    // Not there: reported below.
+    // No checkout, or no marker: reported below.
   }
   log(
     'warn',
-    'DATA_REPOSITORY is set but .content/ holds no checkout (the fetch failed or did not run; ' +
-      'see the scripts/clone.cjs output): building with the committed content.'
+    'DATA_REPOSITORY is set but .content/ holds no complete fetch of it (the fetch failed or did ' +
+      'not run; see the scripts/clone.cjs output, and build with `pnpm build`): building with the ' +
+      'committed content.'
   );
   return null;
 }
@@ -133,6 +148,11 @@ function repoPath(root: string, relative: string, kind: 'file' | 'directory'): s
   }
   if (real !== root && !real.startsWith(root + path.sep)) {
     throw new DataRepositoryError(`${relative} links outside the data repository`);
+  }
+  // The checkout's own git folder is not content (it can hold a remote URL).
+  const gitDir = path.join(/* turbopackIgnore: true */ root, '.git');
+  if (real === gitDir || real.startsWith(gitDir + path.sep)) {
+    throw new DataRepositoryError(`${relative} links into the repository's .git folder`);
   }
   const stat = fs.statSync(/* turbopackIgnore: true */ real);
   if (kind === 'file' ? !stat.isFile() : !stat.isDirectory()) {
@@ -190,6 +210,9 @@ function readSiteFile(): SiteFile {
       const site = parseYamlFile(source, SITE_FILE);
       if (!isPlainObject(site)) {
         siteFile = { ok: false, reason: `${SITE_FILE} is not a mapping` };
+      } else if (typeof site.name !== 'string') {
+        // The platform's own rule: without a name, the copy is not used.
+        siteFile = { ok: false, reason: `${SITE_FILE} has no name` };
       } else if (site.version !== SITE_VERSION) {
         siteFile = {
           ok: false,
@@ -379,13 +402,19 @@ export function readSiteCopy(): SiteCopyOverlay | null {
 
 // ---- entries ---------------------------------------------------------------
 
-/** `YYYY-MM-DD` from a stored `updated_at` (`yyyy-MM-dd HH:mm`), else the build day. */
+/**
+ * `YYYY-MM-DD` from a stored `updated_at` (`yyyy-MM-dd HH:mm`), else the
+ * build day (as the platform dates a post it renders). A day that is not a
+ * real date (`2024-13-01`) counts as none: it would fail the sitemap.
+ */
 function postDate(updatedAt: unknown): string {
   if (updatedAt instanceof Date && !Number.isNaN(updatedAt.getTime())) {
     return updatedAt.toISOString().slice(0, 10);
   }
   if (typeof updatedAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(updatedAt)) {
-    return updatedAt.slice(0, 10);
+    const day = updatedAt.slice(0, 10);
+    const parsed = new Date(`${day}T00:00:00Z`);
+    if (!Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day)) return day;
   }
   return new Date().toISOString().slice(0, 10);
 }

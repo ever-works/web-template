@@ -66,6 +66,11 @@ COPY --from=pruner /app/out/full/ .
 # build-arg, so it must never carry a token.
 ARG DATA_REPOSITORY=""
 ENV DATA_REPOSITORY=${DATA_REPOSITORY}
+# The data repository's current commit, if the builder knows it. Docker cannot
+# see a change in the data repository itself, so without this a builder with a
+# layer cache can reuse an earlier build of this step and ship old content;
+# pass it (or build with --no-cache-filter installer) when the data changes.
+ARG DATA_REPOSITORY_REF=""
 
 # The read token for a private data repository: GH_TOKEN, and, when Ever Works
 # runs the site git-token broker, its URL + this site's secret. BuildKit
