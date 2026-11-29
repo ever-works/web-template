@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function AboutPage() {
   const about = getAbout();
-  const body = about.body.filter((paragraph) => paragraph.trim());
+  const body = about.body;
   const values = about.values ?? [];
 
   return (
@@ -37,13 +37,22 @@ export default function AboutPage() {
             <div
               className={cn(
                 'mt-16 grid gap-6',
-                values.length === 2 || values.length === 4 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                values.length === 2 || values.length === 4
+                  ? 'sm:grid-cols-2'
+                  : values.length > 1 && 'sm:grid-cols-3'
               )}
             >
-              {values.map((v) => (
-                <div key={v.title} className="rounded-2xl border border-border bg-card p-6">
-                  <h3 className="font-semibold">{v.title}</h3>
-                  <p className="mt-2 text-sm text-muted-foreground">{v.description}</p>
+              {values.map((v, i) => (
+                <div
+                  key={`${i}-${v.title}`}
+                  className="rounded-2xl border border-border bg-card p-6"
+                >
+                  {v.title && <h3 className="font-semibold">{v.title}</h3>}
+                  {v.description && (
+                    <p className={cn(v.title && 'mt-2', 'text-sm text-muted-foreground')}>
+                      {v.description}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

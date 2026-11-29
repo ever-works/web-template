@@ -26,7 +26,23 @@ function defaultAbout(name: string): AboutPage {
   };
 }
 
-/** The About page copy: `config.about` when set, else the built-in story. */
+/**
+ * The About page copy: `config.about` when set, else the built-in story.
+ * Blank strings and empty value cards are dropped, and a blank title falls
+ * back to "About <name>", so generated copy never leaves an empty heading.
+ */
 export function getAbout(config: SiteConfig = siteConfig): AboutPage {
-  return config.about ?? defaultAbout(config.name);
+  const about = config.about;
+  if (!about) return defaultAbout(config.name);
+  return {
+    eyebrow: about.eyebrow?.trim() || undefined,
+    title: about.title?.trim() || `About ${config.name}`,
+    body: (about.body ?? []).map((paragraph) => paragraph.trim()).filter(Boolean),
+    values: (about.values ?? [])
+      .map((value) => ({
+        title: value.title?.trim() ?? '',
+        description: value.description?.trim() ?? ''
+      }))
+      .filter((value) => value.title || value.description)
+  };
 }
