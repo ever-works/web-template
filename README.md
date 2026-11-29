@@ -113,9 +113,9 @@ A production `Dockerfile` is included — it produces a standalone Next.js serve
 ready for Kubernetes (the Ever Works `@ever-works/k8s-plugin`) or any container host. It also builds
 on Vercel and other Next.js hosts with no changes. Every page is rendered at build time, so the
 site's public base URL is a build input too: `--build-arg SITE_URL=https://...` (empty = the default
-in `lib/site.config.ts`). On Vercel, while that default is still the template's placeholder, a
-build without `SITE_URL` uses the Vercel host: a production deployment the project's production
-host (`VERCEL_PROJECT_PRODUCTION_URL`, its shortest custom domain), any other deployment its own
+in `lib/site.config.ts`). A remote Vercel build without `SITE_URL`, while that default is still the
+template's placeholder, uses the Vercel host instead: a production deployment uses the project's
+production host (`VERCEL_PROJECT_PRODUCTION_URL`, its shortest custom domain), a preview its own
 host (`VERCEL_URL`). To pin another host, set `SITE_URL` in the Vercel project.
 
 ### Workflows

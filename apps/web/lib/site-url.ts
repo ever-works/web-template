@@ -11,10 +11,11 @@
  *   - a production deployment (`VERCEL_ENV=production`): the project's
  *     production host (`VERCEL_PROJECT_PRODUCTION_URL`: its shortest custom
  *     domain, else its `vercel.app` one), else the deployment's own host;
- *   - any other deployment (preview, a custom environment): the deployment's
- *     own host (`VERCEL_URL`), so a preview never names the production host
- *     (as the Kubernetes images: only production gets it).
- * Vercel sets these system variables (without a scheme) when the project
+ *   - a preview deployment (`VERCEL_ENV=preview`, custom environments too):
+ *     the deployment's own host (`VERCEL_URL`), so a preview never names the
+ *     production host (as the Kubernetes images: only production gets it).
+ * Any other `VERCEL_ENV` (`development` in `vercel dev`) or none: the declared
+ * url. Vercel sets these system variables (without a scheme) when the project
  * exposes them, its default. To pin another host (say `www.` when the shortest
  * custom domain is the apex), set `SITE_URL` in the Vercel project.
  */
@@ -25,14 +26,19 @@ export interface SiteUrlEnv {
   vercelDeploymentHost?: string;
 }
 
-/** Hosts of the template's placeholder urls. */
+/**
+ * Hosts of the template's placeholder urls: this template's `site.config.ts`
+ * default, and the fallback url Ever Works writes into a generated
+ * `site.config.ts` (its `WEB_TEMPLATE_FALLBACK_URL`). Keep both in step.
+ */
 const PLACEHOLDER_HOSTS = new Set(['acme.com', 'example.com']);
 
 export function resolveSiteUrl(declared: string, env: SiteUrlEnv): string {
   if (env.siteUrl || !isPlaceholder(declared)) return declared;
   const deployment = hostOf(env.vercelDeploymentHost);
-  const host =
-    env.vercelEnv === 'production' ? hostOf(env.vercelProductionHost) || deployment : deployment;
+  let host = '';
+  if (env.vercelEnv === 'production') host = hostOf(env.vercelProductionHost) || deployment;
+  else if (env.vercelEnv === 'preview') host = deployment;
   return host ? `https://${host}` : declared;
 }
 
