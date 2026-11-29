@@ -8,8 +8,13 @@ name: Kubernetes Deployment
 # credentials, GH_TOKEN, ...) before it dispatches.
 #
 # The site reads its data repository at BUILD time, so the image build gets
-# vars.DATA_REPOSITORY_URL, its commit, and the read token as BuildKit secrets
-# (see k8s-build.yml). The running server reads nothing from it.
+# vars.DATA_REPOSITORY_URL and its current commit as build-args and the read
+# token (GH_TOKEN or the broker pair) as BuildKit secrets only (see
+# k8s-build.yml). The running server reads nothing from it.
+#
+# Inputs: `environment`; `commit_sha` deploys that commit of the dispatched
+# branch instead of its head; `pr_number` is recorded in the log only (a
+# preview is dispatched on the pull request's branch).
 
 on:
     workflow_dispatch:
@@ -19,10 +24,24 @@ on:
                 required: true
                 type: string
                 default: production
+            commit_sha:
+                description: 'Commit of the dispatched branch to deploy (default: its head)'
+                required: false
+                type: string
+            pr_number:
+                description: 'Pull request number, for the log'
+                required: false
+                type: string
     workflow_call:
         inputs:
             environment:
                 required: true
+                type: string
+            commit_sha:
+                required: false
+                type: string
+            pr_number:
+                required: false
                 type: string
 
 permissions:
@@ -40,18 +59,16 @@ env:
     # GitHub can download it, so neither is produced. (BuildKit `secrets:` are never recorded.)
     DOCKER_BUILD_RECORD_UPLOAD: false
     DOCKER_BUILD_SUMMARY: false
-    # Registry settings stay at job level: GitHub does not allow the `secrets`
-    # context in workflow-level env here.
 
 jobs:
     build-and-deploy:
-        # Off unless the repository (or organization) variable
-        # GHA_K8S_DEPLOY_ENABLED is 'true'. A platform-managed deploy does not
-        # run here: the platform holds the cluster credential and applies the
-        # manifests itself, and a runner usually cannot reach a private cluster
-        # API, so this job would only fail on every push to `main`. Turn it on
-        # for a cluster whose API this runner can reach.
-        if: ${{ vars.GHA_K8S_DEPLOY_ENABLED == 'true' }}
+        # Runs when dispatched (Ever Works dispatches this file only for a
+        # cluster it does not manage itself) or when the repository (or
+        # organization) variable GHA_K8S_DEPLOY_ENABLED is 'true'. A push to
+        # `main` (deploy_prod.yaml) does not run it otherwise: a
+        # platform-managed deploy is applied by the platform, and a runner
+        # usually cannot reach a private cluster API, so it would only fail.
+        if: ${{ github.event_name == 'workflow_dispatch' || vars.GHA_K8S_DEPLOY_ENABLED == 'true' }}
         runs-on: ${{ vars.RUNNER_LINUX_X64_4 || 'ubuntu-latest' }}
         env:
             # K8S_REGISTRY_KIND drives every per-registry conditional below.
@@ -66,9 +83,20 @@ jobs:
             - name: Echo target environment
               env:
                   TARGET_ENVIRONMENT: ${{ inputs.environment }}
-              run: echo "Deploying to $TARGET_ENVIRONMENT"
+                  COMMIT_SHA: ${{ inputs.commit_sha }}
+                  PR_NUMBER: ${{ inputs.pr_number }}
+              run: |
+                  echo "Deploying to $TARGET_ENVIRONMENT"
+                  if [ -n "$COMMIT_SHA" ] && ! printf '%s' "$COMMIT_SHA" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then
+                      echo "::error::commit_sha is not a commit id"
+                      exit 1
+                  fi
+                  if [ -n "$COMMIT_SHA" ]; then echo "Commit: $COMMIT_SHA"; fi
+                  if [ -n "$PR_NUMBER" ]; then echo "Pull request: #${PR_NUMBER//[^0-9]/}"; fi
 
             - uses: actions/checkout@v7
+              with:
+                  ref: ${{ inputs.commit_sha || github.sha }}
 
             # ---- Image tag ------------------------------------------------
 
@@ -86,7 +114,18 @@ jobs:
                   REGISTRY_OWNER="${REGISTRY_OWNER:-$REPO_OWNER}"
                   REGISTRY_OWNER="${REGISTRY_OWNER,,}"
                   REPO_NAME="${REPO_NAME,,}"
-                  SHORT_SHA="${GITHUB_SHA::12}"
+                  SOURCE_SHA="$(git rev-parse HEAD)"
+                  SHORT_SHA="${SOURCE_SHA::12}"
+                  # Kubernetes object names: the Ever Works k8s plugin's
+                  # sanitiseSlug (lower-case, runs of other characters -> '-',
+                  # no leading/trailing '-', at most 63 characters), so this
+                  # deploy and the platform name the same objects.
+                  SLUG="$(printf '%s' "$REPO_NAME" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-+//; s/-+$//' | cut -c1-63)"
+                  if [ -z "$SLUG" ]; then
+                      echo "::error::cannot derive a Kubernetes name from the repository name"
+                      exit 1
+                  fi
+                  echo "slug=${SLUG}" >> "$GITHUB_OUTPUT"
 
                   case "$K8S_REGISTRY_KIND" in
                       github)
@@ -120,7 +159,27 @@ jobs:
               env:
                   DATA_REPOSITORY: ${{ vars.DATA_REPOSITORY_URL }}
                   DATA_REPOSITORY_TOKEN: ${{ secrets.GH_TOKEN }}
-              run: echo "ref=$(bash .github/scripts/data-repository-ref.sh)" >> "$GITHUB_OUTPUT"
+              run: |
+                  ref="$(bash .github/scripts/data-repository-ref.sh)" || ref="unresolved-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(date +%s)"
+                  echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+
+            # The optional npm cache, only when it answers from here (the image
+            # build runs on this host): an unreachable one would fail the
+            # in-image install.
+            - name: npm cache
+              id: npm
+              env:
+                  VERDACCIO_REGISTRY: ${{ vars.VERDACCIO_REGISTRY }}
+              run: |
+                  registry=""
+                  if [ -n "$VERDACCIO_REGISTRY" ] && \
+                     curl -fsS --connect-timeout 5 --max-time 15 -o /dev/null "${VERDACCIO_REGISTRY%/}/-/ping"; then
+                      registry="$VERDACCIO_REGISTRY"
+                      echo "npm registry for the image build: the configured npm cache."
+                  else
+                      echo "npm registry for the image build: public npm."
+                  fi
+                  echo "registry=${registry}" >> "$GITHUB_OUTPUT"
 
             # The site's public base URL, rendered into every page at build time:
             # the host this deploy serves, else the repository's SITE_URL variable
@@ -174,6 +233,7 @@ jobs:
               uses: docker/setup-buildx-action@v4
 
             - name: Build and push image
+              id: build
               uses: docker/build-push-action@v7
               with:
                   context: .
@@ -184,7 +244,7 @@ jobs:
                   # writes these where GHCR's repository auto-link looks.
                   labels: |
                       org.opencontainers.image.source=https://github.com/${{ github.repository }}
-                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.revision=${{ inputs.commit_sha || github.sha }}
                       org.opencontainers.image.title=${{ github.repository }}
                   # DATA_REPOSITORY is a URL with no credentials: fine as a
                   # build-arg. The token is a credential and only ever goes
@@ -192,10 +252,11 @@ jobs:
                   build-args: |
                       DATA_REPOSITORY=${{ vars.DATA_REPOSITORY_URL }}
                       DATA_REPOSITORY_REF=${{ steps.data.outputs.ref }}
+                      DATA_REPOSITORY_REQUIRED=${{ vars.DATA_REPOSITORY_REQUIRED }}
                       SITE_URL=${{ steps.site.outputs.url }}
                       GITHUB_REPOSITORY=${{ github.repository }}
-                      GITHUB_SHA=${{ github.sha }}
-                      VERDACCIO_REGISTRY=${{ vars.VERDACCIO_REGISTRY }}
+                      GITHUB_SHA=${{ inputs.commit_sha || github.sha }}
+                      VERDACCIO_REGISTRY=${{ steps.npm.outputs.registry }}
                   # Empty values are skipped by the action (with a warning naming
                   # the id, never a value).
                   secrets: |
@@ -238,7 +299,7 @@ jobs:
               if: env.K8S_REGISTRY_KIND != 'github' || env.K8S_REGISTRY_VISIBILITY != 'public'
               env:
                   NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
-                  WORK_SLUG: ${{ github.event.repository.name }}
+                  WORK_SLUG: ${{ steps.image.outputs.slug }}
                   REGISTRY_HOST: ${{ steps.image.outputs.registry_host }}
                   REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
                   # Password priority:
@@ -267,7 +328,7 @@ jobs:
               # the kubeconfig, deploy tokens and data tokens never reach the pod.)
               env:
                   NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
-                  WORK_SLUG: ${{ github.event.repository.name }}
+                  WORK_SLUG: ${{ steps.image.outputs.slug }}
                   TENANT_ID: ${{ secrets.TENANT_ID }}
                   WORK_ID: ${{ secrets.WORK_ID }}
                   SITE_URL: ${{ steps.site.outputs.url }}
@@ -292,9 +353,12 @@ jobs:
 
             - name: Render and apply manifests
               env:
-                  IMAGE: ${{ steps.image.outputs.image }}
-                  WORK_SLUG: ${{ github.event.repository.name }}
-                  WORK_ID: ${{ secrets.TENANT_ID }}
+                  # By digest: a rebuild for a new data commit keeps the tag (it
+                  # names the site commit), and only a new digest makes the
+                  # Deployment change and roll out.
+                  IMAGE: ${{ steps.image.outputs.image }}@${{ steps.build.outputs.digest }}
+                  WORK_SLUG: ${{ steps.image.outputs.slug }}
+                  WORK_ID: ${{ secrets.WORK_ID || secrets.TENANT_ID }}
                   NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
                   REPLICAS: ${{ secrets.K8S_REPLICAS || '1' }}
                   INGRESS_HOST: ${{ secrets.K8S_INGRESS_HOST }}
@@ -415,7 +479,7 @@ jobs:
 
             - name: Wait for rollout
               env:
-                  WORK_SLUG: ${{ github.event.repository.name }}
+                  WORK_SLUG: ${{ steps.image.outputs.slug }}
                   NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
               run: |
                   kubectl rollout status "deployment/${WORK_SLUG}" -n "$NAMESPACE" --timeout=10m
@@ -425,7 +489,7 @@ jobs:
               env:
                   INGRESS_HOST: ${{ secrets.K8S_INGRESS_HOST }}
                   EXTRA_HOSTS: ${{ secrets.K8S_EXTRA_HOSTS }}
-                  WORK_SLUG: ${{ github.event.repository.name }}
+                  WORK_SLUG: ${{ steps.image.outputs.slug }}
                   NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
               run: |
                   if [[ -n "$INGRESS_HOST" ]]; then

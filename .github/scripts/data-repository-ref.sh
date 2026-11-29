@@ -63,28 +63,48 @@ esac
 # Host and path only, for the log: no credentials, query or fragment.
 where="$(printf '%s' "$url" | sed -E 's|^https://([^/@]*@)?||; s|[?#].*$||')"
 
-token="${DATA_REPOSITORY_TOKEN:-}"
-if [ -n "$token" ]; then
-  # Scoped to https://github.com/ by git's own URL matching: another host, a
-  # port other than 443, or `github.com@other.host` never gets the header.
-  basic="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
-  export GIT_CONFIG_COUNT=1
-  export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
-  export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-fi
-unset token basic
+# remote_head [header]: `git ls-remote <url> HEAD`, outside the site checkout
+# (whose own git config can hold the workflow's credential for the site
+# repository, from actions/checkout) and with no credential helper, so only
+# the given header, if any, is sent. The header is scoped to
+# https://github.com/ by git's own URL matching: another host, a port other
+# than 443, or `github.com@other.host` never gets it. It travels in the
+# environment, never on a command line. No prompt, no trace output (it would
+# show the header).
+remote_head() {
+  local scratch status
+  scratch="$(mktemp -d)" || return 1
+  out="$(
+    cd "$scratch" || exit 1
+    unset GIT_TRACE GIT_TRACE_CURL GIT_CURL_VERBOSE GIT_TRACE_PACKET GIT_ASKPASS SSH_ASKPASS \
+      GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    if [ -n "${1:-}" ]; then
+      export GIT_CONFIG_COUNT=1
+      export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
+      export GIT_CONFIG_VALUE_0="$1"
+    fi
+    GIT_TERMINAL_PROMPT=0 timeout 60 git -c credential.helper= ls-remote -- "$url" HEAD 2>/dev/null
+  )"
+  status=$?
+  rmdir "$scratch" 2>/dev/null
+  return "$status"
+}
 
-# Outside the site checkout, whose own git config can hold the workflow's
-# credential for the site repository (actions/checkout), and with no
-# credential helper: only the header above, if any, is sent. No prompt, no
-# trace output (it would show the header).
-scratch="$(mktemp -d)"
-out="$(cd "$scratch" && env -u GIT_TRACE -u GIT_TRACE_CURL -u GIT_CURL_VERBOSE -u GIT_TRACE_PACKET \
-  -u GIT_ASKPASS -u SSH_ASKPASS GIT_TERMINAL_PROMPT=0 \
-  timeout 60 git -c credential.helper= ls-remote -- "$url" HEAD 2>/dev/null)"
-status=$?
-rmdir "$scratch" 2>/dev/null
-[ "$status" -eq 0 ] || unresolved "could not read $where"
+header=""
+if [ -n "${DATA_REPOSITORY_TOKEN:-}" ]; then
+  header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DATA_REPOSITORY_TOKEN" | base64 | tr -d '\n')"
+fi
+unset DATA_REPOSITORY_TOKEN
+
+out=""
+# A token that cannot read the repository (an expired short-lived one) must not
+# hide a public repository: then try once without it.
+if ! remote_head "$header"; then
+  if [ -z "$header" ] || ! remote_head ""; then
+    unresolved "could not read $where"
+  fi
+fi
+unset header
 
 sha="$(printf '%s\n' "$out" | awk '$2 == "HEAD" { print $1; exit }')"
 if ! printf '%s' "$sha" | grep -Eq '^([0-9a-f]{40}|[0-9a-f]{64})$'; then

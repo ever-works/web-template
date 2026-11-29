@@ -71,7 +71,17 @@ ENV DATA_REPOSITORY=${DATA_REPOSITORY}
 # layer cache can reuse an earlier build of this step and ship old content;
 # pass it (or build with --no-cache-filter installer) when the data changes.
 # The workflows in .github/workflows compute it (.github/scripts/data-repository-ref.sh).
+#
+# When it names a commit (the builder could read the repository), a build that
+# then cannot fetch the repository FAILS instead of falling back to the
+# committed content: a failed step is never cached, so no cache entry under a
+# data commit ever holds a build without that data. Any other value (empty,
+# `unresolved-...`) keeps the fallback.
 ARG DATA_REPOSITORY_REF=""
+# "true": also fail when the data repository is set but could not be fetched
+# and the builder could not read it either (the committed content is then only
+# a placeholder, not the site).
+ARG DATA_REPOSITORY_REQUIRED=""
 # The site's public base URL (canonical URLs, Open Graph, sitemap.xml,
 # robots.txt). Every page is rendered at build time, so it is a build-arg:
 # setting SITE_URL on the running container changes nothing. Empty = the
@@ -90,7 +100,14 @@ RUN --mount=type=secret,id=gh_token \
            if [ -s /run/secrets/site_git_token_url ]; then export EVER_WORKS_SITE_GIT_TOKEN_URL=$(cat /run/secrets/site_git_token_url); fi; \
            if [ -s /run/secrets/site_git_token_secret ]; then export EVER_WORKS_SITE_GIT_TOKEN_SECRET=$(cat /run/secrets/site_git_token_secret); fi; \
            pnpm exec turbo build --filter=@ever-works/web...; status=$?; \
-           rm -rf apps/web/.content apps/web/.content.tmp-*; \
+           if [ "$status" -eq 0 ] && [ -n "$DATA_REPOSITORY" ] && [ ! -f apps/web/.content/.git/web-template-source.json ]; then \
+             case "$DATA_REPOSITORY_REF" in \
+               ""|unresolved-*) if [ "$DATA_REPOSITORY_REQUIRED" = "true" ]; then \
+                   echo "[data-repository] DATA_REPOSITORY_REQUIRED is true and the data repository could not be fetched: failing the build." >&2; status=1; fi ;; \
+               *) echo "[data-repository] DATA_REPOSITORY_REF names a commit, but the build could not fetch the data repository: failing rather than caching a build without it." >&2; status=1 ;; \
+             esac; \
+           fi; \
+           rm -rf apps/web/.content apps/web/.content.tmp-* apps/web/.next/standalone/apps/web/.content; \
            exit $status'
 
 # ---- runner ----------------------------------------------------------------

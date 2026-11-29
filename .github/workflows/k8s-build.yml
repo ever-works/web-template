@@ -61,20 +61,43 @@ jobs:
           esac
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${OWNER,,}/${REPO,,}" >> "$GITHUB_OUTPUT"
+      # The script never fails; if it cannot run at all, a value no earlier build
+      # used, so the data step is not served from the cache.
       - id: data
         name: Data repository commit
         env:
           DATA_REPOSITORY: ${{ vars.DATA_REPOSITORY_URL }}
           DATA_REPOSITORY_TOKEN: ${{ secrets.DATA_REPOSITORY_TOKEN }}
-        run: echo "ref=$(bash .github/scripts/data-repository-ref.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          ref="$(bash .github/scripts/data-repository-ref.sh)" || ref="unresolved-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(date +%s)"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+      # The optional npm cache, only when it answers from here (the image build
+      # runs on this host): an unreachable one would fail the in-image install.
+      - id: npm
+        name: npm cache
+        env:
+          VERDACCIO_REGISTRY: ${{ vars.VERDACCIO_REGISTRY }}
+        run: |
+          registry=""
+          if [ -n "$VERDACCIO_REGISTRY" ] && \
+             curl -fsS --connect-timeout 5 --max-time 15 -o /dev/null "${VERDACCIO_REGISTRY%/}/-/ping"; then
+            registry="$VERDACCIO_REGISTRY"
+            echo "npm registry for the image build: the configured npm cache."
+          else
+            echo "npm registry for the image build: public npm."
+          fi
+          echo "registry=${registry}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
           push: true
-          # VERDACCIO_REGISTRY: an optional npm cache for the in-image install; the
-          # Dockerfile falls back to public npm when it is empty (forks, GitHub-hosted
-          # builds). Integrity hashes are still verified by pnpm.
+          # VERDACCIO_REGISTRY: the npm cache checked above ('' = public npm).
+          # Integrity hashes are still verified by pnpm.
+          #
+          # DATA_REPOSITORY_REQUIRED: the repository variable of that name ('true'
+          # fails a build that could not fetch the data repository instead of
+          # publishing the committed content; see the Dockerfile).
           #
           # SITE_URL: the site's public base URL, from this repository's own SITE_URL
           # Actions variable (Ever Works sets it to the production host it serves).
@@ -82,9 +105,10 @@ jobs:
           # own, and naming the production host there would make them duplicates of
           # it. Every other image gets '' (the template's default).
           build-args: |
-            VERDACCIO_REGISTRY=${{ vars.VERDACCIO_REGISTRY }}
+            VERDACCIO_REGISTRY=${{ steps.npm.outputs.registry }}
             DATA_REPOSITORY=${{ vars.DATA_REPOSITORY_URL }}
             DATA_REPOSITORY_REF=${{ steps.data.outputs.ref }}
+            DATA_REPOSITORY_REQUIRED=${{ vars.DATA_REPOSITORY_REQUIRED }}
             SITE_URL=${{ steps.t.outputs.tag == 'prod' && vars.SITE_URL || '' }}
             GITHUB_REPOSITORY=${{ github.repository }}
             GITHUB_SHA=${{ github.sha }}
@@ -97,6 +121,13 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+          # No provenance / SBOM attestation: a provenance attestation records the
+          # build-args and is pushed next to the image. (It would also turn the
+          # image into a manifest list.)
+          provenance: false
+          sbom: false
+          # :sha-<commit> names the site commit; a rebuild for a new data commit
+          # publishes it again with the new content.
           tags: |
             ${{ steps.t.outputs.image }}:${{ steps.t.outputs.tag }}
             ${{ steps.t.outputs.image }}:sha-${{ github.sha }}

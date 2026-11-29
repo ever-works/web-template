@@ -12,6 +12,10 @@ name: Vercel Deployment
 #                    the Ever Works site git-token broker (both or neither)
 # Each build fetches the data repository afresh (apps/web/scripts/clone.cjs),
 # so a redeploy always shows its current content.
+#
+# Inputs: `environment`; `commit_sha` deploys that commit of the dispatched
+# branch instead of its head; `pr_number` is recorded in the log only (a
+# preview is dispatched on the pull request's branch).
 
 on:
   workflow_dispatch:
@@ -20,10 +24,24 @@ on:
         description: "Vercel environment to deploy to (e.g., production, staging, preview)"
         required: true
         type: string
+      commit_sha:
+        description: "Commit of the dispatched branch to deploy (default: its head)"
+        required: false
+        type: string
+      pr_number:
+        description: "Pull request number, for the log"
+        required: false
+        type: string
   workflow_call:
     inputs:
       environment:
         required: true
+        type: string
+      commit_sha:
+        required: false
+        type: string
+      pr_number:
+        required: false
         type: string
 
 permissions:
@@ -46,9 +64,20 @@ jobs:
       - name: Target environment
         env:
           VERCEL_ENVIRONMENT: ${{ inputs.environment }}
-        run: echo "Deploying to $VERCEL_ENVIRONMENT"
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          echo "Deploying to $VERCEL_ENVIRONMENT"
+          if [ -n "$COMMIT_SHA" ] && ! printf '%s' "$COMMIT_SHA" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then
+            echo "::error::commit_sha is not a commit id"
+            exit 1
+          fi
+          if [ -n "$COMMIT_SHA" ]; then echo "Commit: $COMMIT_SHA"; fi
+          if [ -n "$PR_NUMBER" ]; then echo "Pull request: #${PR_NUMBER//[^0-9]/}"; fi
 
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit_sha || github.sha }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
