@@ -100,10 +100,10 @@ RUN --mount=type=secret,id=gh_token \
            if [ -s /run/secrets/site_git_token_url ]; then export EVER_WORKS_SITE_GIT_TOKEN_URL=$(cat /run/secrets/site_git_token_url); fi; \
            if [ -s /run/secrets/site_git_token_secret ]; then export EVER_WORKS_SITE_GIT_TOKEN_SECRET=$(cat /run/secrets/site_git_token_secret); fi; \
            pnpm exec turbo build --filter=@ever-works/web...; status=$?; \
-           if [ "$status" -eq 0 ] && [ -n "$DATA_REPOSITORY" ] && [ ! -f apps/web/.content/.git/web-template-source.json ]; then \
+           if [ "$status" -eq 0 ] && [ -n "$(printf %s "$DATA_REPOSITORY" | tr -d "[:space:]")" ] && [ ! -f apps/web/.content/.git/web-template-source.json ]; then \
              case "$DATA_REPOSITORY_REF" in \
-               ""|unresolved-*) if [ "$DATA_REPOSITORY_REQUIRED" = "true" ]; then \
-                   echo "[data-repository] DATA_REPOSITORY_REQUIRED is true and the data repository could not be fetched: failing the build." >&2; status=1; fi ;; \
+               ""|unresolved-*) case "$DATA_REPOSITORY_REQUIRED" in true|TRUE|True|1) \
+                   echo "[data-repository] DATA_REPOSITORY_REQUIRED is true and the data repository could not be fetched: failing the build." >&2; status=1 ;; esac ;; \
                *) echo "[data-repository] DATA_REPOSITORY_REF names a commit, but the build could not fetch the data repository: failing rather than caching a build without it." >&2; status=1 ;; \
              esac; \
            fi; \

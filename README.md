@@ -126,7 +126,7 @@ variables and secrets below:
 | `k8s-build.yml` | push to `develop` / `stage` / `main` / `master`, manual | Builds the image and pushes `ghcr.io/<owner>/<repo>:<dev\|stage\|prod>` and `:sha-<commit>` (for a Kubernetes deploy that runs that image). For a platform-managed site, Ever Works runs this file with its own builder. |
 | `deploy_prod.yaml` | push to `main` | Calls `deploy_vercel.yaml` or `deploy_k8s.yaml`, by the `DEPLOY_PROVIDER` variable (`vercel` / `k8s`). |
 | `deploy_vercel.yaml` | dispatch, call | Creates or updates the Vercel project named like the repository, writes its build environment, deploys (remote build, local build as fallback). |
-| `deploy_k8s.yaml` | dispatch, call | Builds and pushes the image, then applies `.deploy/k8s-platform/` with the `K8S_*` secrets (kubeconfig in `K8S_TOKEN`). Called from `deploy_prod.yaml` only when the variable `GHA_K8S_DEPLOY_ENABLED` is `true`. |
+| `deploy_k8s.yaml` | dispatch, call | Builds and pushes the image, then applies `.deploy/k8s-platform/` with the `K8S_*` secrets (kubeconfig in `K8S_TOKEN`); production only. When `deploy_prod.yaml` calls it, its job runs only if the variable `GHA_K8S_DEPLOY_ENABLED` is `true`. |
 
 The data repository is read at build time, so every build gets it:
 

@@ -68,6 +68,8 @@ jobs:
         env:
           DATA_REPOSITORY: ${{ vars.DATA_REPOSITORY_URL }}
           DATA_REPOSITORY_TOKEN: ${{ secrets.DATA_REPOSITORY_TOKEN }}
+          EVER_WORKS_SITE_GIT_TOKEN_URL: ${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_URL }}
+          EVER_WORKS_SITE_GIT_TOKEN_SECRET: ${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_SECRET }}
         run: |
           ref="$(bash .github/scripts/data-repository-ref.sh)" || ref="unresolved-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(date +%s)"
           echo "ref=${ref}" >> "$GITHUB_OUTPUT"
@@ -80,7 +82,7 @@ jobs:
         run: |
           registry=""
           if [ -n "$VERDACCIO_REGISTRY" ] && \
-             curl -fsS --connect-timeout 5 --max-time 15 -o /dev/null "${VERDACCIO_REGISTRY%/}/-/ping"; then
+             curl -fs --connect-timeout 5 --max-time 15 -o /dev/null "${VERDACCIO_REGISTRY%/}/-/ping"; then
             registry="$VERDACCIO_REGISTRY"
             echo "npm registry for the image build: the configured npm cache."
           else

@@ -15,15 +15,24 @@
 #   DATA_REPOSITORY_TOKEN  optional read token for a private repository. Sent
 #                          only to https://github.com, as an HTTP header (never
 #                          in a URL or on a command line), and never printed.
+#   EVER_WORKS_SITE_GIT_TOKEN_URL + EVER_WORKS_SITE_GIT_TOKEN_SECRET
+#                          the Ever Works token broker: when both are set, its
+#                          token is used instead of DATA_REPOSITORY_TOKEN.
+#
+# It reads the repository the way the build does (scripts/clone.cjs +
+# site-git-token.cjs): the same accepted forms, the broker first, and a
+# public repository readable whatever the token. The Dockerfile fails a build
+# that cannot fetch a repository this script could read, so the two must agree.
 #
 # Output (stdout, one line):
 #   ''                     DATA_REPOSITORY is empty
 #   <commit sha>           the default branch's commit
 #   unresolved-<unique>    the commit could not be read (unreachable, private
-#                          without a token, not a URL): a value no earlier
-#                          build used, so the data step runs again rather than
-#                          reuse an older fetch. The build itself then decides
-#                          (it falls back to the committed content).
+#                          without a token, a form the build does not accept):
+#                          a value no earlier build used, so the data step runs
+#                          again rather than reuse an older fetch. The build
+#                          itself then decides (it falls back to the committed
+#                          content).
 #
 # Never fails: exit status is always 0.
 
@@ -44,21 +53,17 @@ if [ -z "$raw" ]; then
   exit 0
 fi
 
-# The same forms scripts/clone.cjs accepts.
-case "$raw" in
-  https://*) url="$raw" ;;
-  git@github.com:*)
-    url="https://github.com/${raw#git@github.com:}"
-    url="${url%.git}"
-    ;;
-  *)
-    if printf '%s' "$raw" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
-      url="https://github.com/$raw"
-    else
-      unresolved "DATA_REPOSITORY is neither an https clone URL nor owner/repo"
-    fi
-    ;;
-esac
+# Only forms scripts/clone.cjs (cloneUrl) also accepts, mapped the same way.
+# (Its plain-http localhost form is for local tests: left unresolved here.)
+if printf '%s' "$raw" | grep -Eqi '^https://'; then
+  url="$raw"
+elif printf '%s' "$raw" | grep -Eqi '^git@github\.com:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+  url="https://github.com/$(printf '%s' "$raw" | sed -E 's/^[^:]*://; s/\.git$//')"
+elif printf '%s' "$raw" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+  url="https://github.com/$raw"
+else
+  unresolved "DATA_REPOSITORY is neither an https clone URL nor owner/repo"
+fi
 
 # Host and path only, for the log: no credentials, query or fragment.
 where="$(printf '%s' "$url" | sed -E 's|^https://([^/@]*@)?||; s|[?#].*$||')"
@@ -90,15 +95,37 @@ remote_head() {
   return "$status"
 }
 
+# broker_token: a fresh token from the Ever Works site git-token broker, as
+# apps/web/scripts/site-git-token.cjs gets it (POST, bearer secret, JSON
+# `token`, 10 s, https or a localhost URL only). The secret goes to curl on
+# stdin (--config -), never on a command line. Prints nothing on any failure.
+broker_token() {
+  local url="${EVER_WORKS_SITE_GIT_TOKEN_URL:-}" secret="${EVER_WORKS_SITE_GIT_TOKEN_SECRET:-}" body
+  url="$(printf '%s' "$url" | tr -d '[:space:]')"
+  secret="$(printf '%s' "$secret" | tr -d '[:space:]')"
+  [ -n "$url" ] && [ -n "$secret" ] || return 0
+  printf '%s' "$url" | grep -Eqi '^(https://|http://(localhost|127\.0\.0\.1)([:/]|$))' || return 0
+  secret="${secret//\\/\\\\}"
+  secret="${secret//\"/\\\"}"
+  url="${url//\\/\\\\}"
+  url="${url//\"/\\\"}"
+  body="$(printf 'url = "%s"\nheader = "Authorization: Bearer %s"\n' "$url" "$secret" |
+    curl -fs --max-time 10 -X POST -H 'Accept: application/json' --config - 2>/dev/null)" || return 0
+  printf '%s' "$body" | tr -d '\r\n' | sed -nE 's/.*"token"[[:space:]]*:[[:space:]]*"([^"\\]+)".*/\1/p'
+}
+
+token="$(broker_token)"
+[ -n "$token" ] || token="${DATA_REPOSITORY_TOKEN:-}"
 header=""
-if [ -n "${DATA_REPOSITORY_TOKEN:-}" ]; then
-  header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$DATA_REPOSITORY_TOKEN" | base64 | tr -d '\n')"
+if [ -n "$token" ]; then
+  header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
 fi
-unset DATA_REPOSITORY_TOKEN
+unset token DATA_REPOSITORY_TOKEN EVER_WORKS_SITE_GIT_TOKEN_SECRET
 
 out=""
 # A token that cannot read the repository (an expired short-lived one) must not
-# hide a public repository: then try once without it.
+# hide a public repository: then try once without it, as the build's fetch
+# reads a public repository whatever its token.
 if ! remote_head "$header"; then
   if [ -z "$header" ] || ! remote_head ""; then
     unresolved "could not read $where"
