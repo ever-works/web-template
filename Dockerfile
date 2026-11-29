@@ -70,18 +70,28 @@ ENV DATA_REPOSITORY=${DATA_REPOSITORY}
 # see a change in the data repository itself, so without this a builder with a
 # layer cache can reuse an earlier build of this step and ship old content;
 # pass it (or build with --no-cache-filter installer) when the data changes.
+# The workflows in .github/workflows compute it (.github/scripts/data-repository-ref.sh).
 ARG DATA_REPOSITORY_REF=""
+# The site's public base URL (canonical URLs, Open Graph, sitemap.xml,
+# robots.txt). Every page is rendered at build time, so it is a build-arg:
+# setting SITE_URL on the running container changes nothing. Empty = the
+# committed default in lib/site.config.ts.
+ARG SITE_URL=""
 
 # The read token for a private data repository: GH_TOKEN, and, when Ever Works
 # runs the site git-token broker, its URL + this site's secret. BuildKit
-# secrets: never in a layer, the image history or a build record.
+# secrets: never in a layer, the image history or a build record. The data
+# checkout (.content/) is removed in the same step, so no layer keeps it: the
+# image only needs the pages built from it.
 RUN --mount=type=secret,id=gh_token \
     --mount=type=secret,id=site_git_token_url \
     --mount=type=secret,id=site_git_token_secret \
     sh -c 'if [ -s /run/secrets/gh_token ]; then export GH_TOKEN=$(cat /run/secrets/gh_token); fi; \
            if [ -s /run/secrets/site_git_token_url ]; then export EVER_WORKS_SITE_GIT_TOKEN_URL=$(cat /run/secrets/site_git_token_url); fi; \
            if [ -s /run/secrets/site_git_token_secret ]; then export EVER_WORKS_SITE_GIT_TOKEN_SECRET=$(cat /run/secrets/site_git_token_secret); fi; \
-           pnpm exec turbo build --filter=@ever-works/web...'
+           pnpm exec turbo build --filter=@ever-works/web...; status=$?; \
+           rm -rf apps/web/.content apps/web/.content.tmp-*; \
+           exit $status'
 
 # ---- runner ----------------------------------------------------------------
 

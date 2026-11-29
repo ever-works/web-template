@@ -1,0 +1,442 @@
+name: Kubernetes Deployment
+
+# Builds the site image, pushes it, and applies .deploy/k8s-platform/ to a
+# Kubernetes cluster this runner can reach. Dispatched by the Ever Works k8s
+# plugin (`getWorkflowFilenames()`) for a bring-your-own cluster, or called by
+# deploy_prod.yaml when DEPLOY_PROVIDER is `k8s`. Ever Works pushes the secrets
+# it reads (K8S_TOKEN = the kubeconfig, K8S_NAMESPACE, K8S_INGRESS_*, registry
+# credentials, GH_TOKEN, ...) before it dispatches.
+#
+# The site reads its data repository at BUILD time, so the image build gets
+# vars.DATA_REPOSITORY_URL, its commit, and the read token as BuildKit secrets
+# (see k8s-build.yml). The running server reads nothing from it.
+
+on:
+    workflow_dispatch:
+        inputs:
+            environment:
+                description: 'Target environment (production, staging, …)'
+                required: true
+                type: string
+                default: production
+    workflow_call:
+        inputs:
+            environment:
+                required: true
+                type: string
+
+permissions:
+    contents: read
+    packages: write
+    deployments: write
+
+concurrency:
+    group: k8s-deployment-${{ github.ref }}-${{ inputs.environment }}
+    cancel-in-progress: true
+
+env:
+    # docker/build-push-action uploads a build record artifact and a job summary for every build.
+    # The record holds every build-arg value in plain text, and on a public repo anyone signed in to
+    # GitHub can download it, so neither is produced. (BuildKit `secrets:` are never recorded.)
+    DOCKER_BUILD_RECORD_UPLOAD: false
+    DOCKER_BUILD_SUMMARY: false
+    # Registry settings stay at job level: GitHub does not allow the `secrets`
+    # context in workflow-level env here.
+
+jobs:
+    build-and-deploy:
+        # Off unless the repository (or organization) variable
+        # GHA_K8S_DEPLOY_ENABLED is 'true'. A platform-managed deploy does not
+        # run here: the platform holds the cluster credential and applies the
+        # manifests itself, and a runner usually cannot reach a private cluster
+        # API, so this job would only fail on every push to `main`. Turn it on
+        # for a cluster whose API this runner can reach.
+        if: ${{ vars.GHA_K8S_DEPLOY_ENABLED == 'true' }}
+        runs-on: ${{ vars.RUNNER_LINUX_X64_4 || 'ubuntu-latest' }}
+        env:
+            # K8S_REGISTRY_KIND drives every per-registry conditional below.
+            # Defaults to 'github' when the platform pushed nothing: the
+            # zero-config GHCR flow.
+            K8S_REGISTRY_KIND: ${{ secrets.K8S_REGISTRY_KIND || 'github' }}
+            # `auto` mirrors the plugin default. Treated like private for the
+            # pull secret: an extra pull secret is harmless for public GHCR,
+            # a missing one breaks private images.
+            K8S_REGISTRY_VISIBILITY: ${{ secrets.K8S_REGISTRY_VISIBILITY || 'auto' }}
+        steps:
+            - name: Echo target environment
+              env:
+                  TARGET_ENVIRONMENT: ${{ inputs.environment }}
+              run: echo "Deploying to $TARGET_ENVIRONMENT"
+
+            - uses: actions/checkout@v7
+
+            # ---- Image tag ------------------------------------------------
+
+            - name: Resolve image tag
+              id: image
+              env:
+                  REGISTRY_OWNER: ${{ secrets.K8S_REGISTRY_OWNER }}
+                  REGISTRY_SERVER: ${{ secrets.REGISTRY_SERVER }}
+                  REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+                  REPO_OWNER: ${{ github.repository_owner }}
+                  REPO_NAME: ${{ github.event.repository.name }}
+              run: |
+                  set -euo pipefail
+                  # Registries refuse upper-case image names.
+                  REGISTRY_OWNER="${REGISTRY_OWNER:-$REPO_OWNER}"
+                  REGISTRY_OWNER="${REGISTRY_OWNER,,}"
+                  REPO_NAME="${REPO_NAME,,}"
+                  SHORT_SHA="${GITHUB_SHA::12}"
+
+                  case "$K8S_REGISTRY_KIND" in
+                      github)
+                          IMAGE_BASE="ghcr.io/$REGISTRY_OWNER"
+                          ;;
+                      dockerhub)
+                          IMAGE_BASE="docker.io/${REGISTRY_USERNAME,,}"
+                          ;;
+                      generic)
+                          REG_HOST="${REGISTRY_SERVER#https://}"
+                          REG_HOST="${REG_HOST#http://}"
+                          REG_HOST="${REG_HOST%/}"
+                          IMAGE_BASE="${REG_HOST}/${REGISTRY_USERNAME,,}"
+                          ;;
+                      *)
+                          echo "::error::Unknown K8S_REGISTRY_KIND: $K8S_REGISTRY_KIND"
+                          exit 1
+                          ;;
+                  esac
+
+                  echo "image=${IMAGE_BASE}/${REPO_NAME}:${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+                  echo "registry_host=$(echo "$IMAGE_BASE" | cut -d/ -f1)" >> "$GITHUB_OUTPUT"
+                  echo "Image: ${IMAGE_BASE}/${REPO_NAME}:${SHORT_SHA}"
+
+            # ---- Build inputs ---------------------------------------------
+
+            # The data repository's commit, so a new data commit is never served
+            # from the layer cache (.github/scripts/data-repository-ref.sh).
+            - name: Data repository commit
+              id: data
+              env:
+                  DATA_REPOSITORY: ${{ vars.DATA_REPOSITORY_URL }}
+                  DATA_REPOSITORY_TOKEN: ${{ secrets.GH_TOKEN }}
+              run: echo "ref=$(bash .github/scripts/data-repository-ref.sh)" >> "$GITHUB_OUTPUT"
+
+            # The site's public base URL, rendered into every page at build time:
+            # the host this deploy serves, else the repository's SITE_URL variable
+            # for a production deploy, else '' (the template's default).
+            - name: Site URL
+              id: site
+              env:
+                  INGRESS_HOST: ${{ secrets.K8S_INGRESS_HOST }}
+                  SITE_URL: ${{ vars.SITE_URL }}
+                  TARGET_ENVIRONMENT: ${{ inputs.environment }}
+              run: |
+                  host="$(printf '%s' "${INGRESS_HOST:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+                  if [ -n "$host" ]; then
+                      url="https://${host}"
+                  elif [ "$TARGET_ENVIRONMENT" = "production" ]; then
+                      url="${SITE_URL:-}"
+                  else
+                      url=""
+                  fi
+                  echo "url=${url}" >> "$GITHUB_OUTPUT"
+                  echo "Site URL: ${url:-(template default)}"
+
+            # ---- Registry login -------------------------------------------
+
+            - name: Login to GHCR
+              if: env.K8S_REGISTRY_KIND == 'github'
+              uses: docker/login-action@v4
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Login to Docker Hub
+              if: env.K8S_REGISTRY_KIND == 'dockerhub'
+              uses: docker/login-action@v4
+              with:
+                  username: ${{ secrets.REGISTRY_USERNAME }}
+                  password: ${{ secrets.REGISTRY_PASSWORD }}
+
+            - name: Login to Generic registry
+              if: env.K8S_REGISTRY_KIND == 'generic'
+              uses: docker/login-action@v4
+              with:
+                  registry: ${{ secrets.REGISTRY_SERVER }}
+                  username: ${{ secrets.REGISTRY_USERNAME }}
+                  password: ${{ secrets.REGISTRY_PASSWORD }}
+
+            # ---- Build & push image ---------------------------------------
+
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@v4
+
+            - name: Build and push image
+              uses: docker/build-push-action@v7
+              with:
+                  context: .
+                  file: Dockerfile
+                  push: true
+                  tags: ${{ steps.image.outputs.image }}
+                  # Explicit OCI labels (not only the Dockerfile LABEL): buildx
+                  # writes these where GHCR's repository auto-link looks.
+                  labels: |
+                      org.opencontainers.image.source=https://github.com/${{ github.repository }}
+                      org.opencontainers.image.revision=${{ github.sha }}
+                      org.opencontainers.image.title=${{ github.repository }}
+                  # DATA_REPOSITORY is a URL with no credentials: fine as a
+                  # build-arg. The token is a credential and only ever goes
+                  # through BuildKit secrets (never a layer or image metadata).
+                  build-args: |
+                      DATA_REPOSITORY=${{ vars.DATA_REPOSITORY_URL }}
+                      DATA_REPOSITORY_REF=${{ steps.data.outputs.ref }}
+                      SITE_URL=${{ steps.site.outputs.url }}
+                      GITHUB_REPOSITORY=${{ github.repository }}
+                      GITHUB_SHA=${{ github.sha }}
+                      VERDACCIO_REGISTRY=${{ vars.VERDACCIO_REGISTRY }}
+                  # Empty values are skipped by the action (with a warning naming
+                  # the id, never a value).
+                  secrets: |
+                      gh_token=${{ secrets.GH_TOKEN }}
+                      site_git_token_url=${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_URL }}
+                      site_git_token_secret=${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_SECRET }}
+                  # No provenance / SBOM attestation: with them buildx pushes a
+                  # manifest list, and GHCR's auto-link only reads the top-level
+                  # manifest's `org.opencontainers.image.source` label.
+                  provenance: false
+                  sbom: false
+                  cache-from: type=gha
+                  cache-to: type=gha,mode=max
+
+            # ---- Kubectl + apply manifests --------------------------------
+
+            - name: Setup kubectl
+              uses: azure/setup-kubectl@v5
+              with:
+                  version: v1.37.3
+
+            - name: Configure kubectl
+              env:
+                  KUBECONFIG_YAML: ${{ secrets.K8S_TOKEN }}
+              run: |
+                  set -euo pipefail
+                  KCFG="$(mktemp -d)/config"
+                  printf '%s' "$KUBECONFIG_YAML" > "$KCFG"
+                  chmod 600 "$KCFG"
+                  echo "KUBECONFIG=$KCFG" >> "$GITHUB_ENV"
+                  kubectl version --client=true
+
+            - name: Ensure namespace
+              env:
+                  NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
+              run: |
+                  kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+
+            - name: Provision image-pull secret (private registries)
+              if: env.K8S_REGISTRY_KIND != 'github' || env.K8S_REGISTRY_VISIBILITY != 'public'
+              env:
+                  NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
+                  WORK_SLUG: ${{ github.event.repository.name }}
+                  REGISTRY_HOST: ${{ steps.image.outputs.registry_host }}
+                  REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+                  # Password priority:
+                  # 1. REGISTRY_PASSWORD: explicit, for Docker Hub / generic registries.
+                  # 2. GITHUB_READ_PACKAGES_TOKEN: a `read:packages` token the
+                  #    platform pushes for private GHCR images (the workflow's own
+                  #    GITHUB_TOKEN cannot be used by the cluster after the run).
+                  # 3. GITHUB_TOKEN: last resort.
+                  REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_READ_PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
+              run: |
+                  # --server-side is REQUIRED: a client-side apply stamps the whole
+                  # object into the `kubectl.kubernetes.io/last-applied-configuration`
+                  # annotation, a second copy of the credential in the object's
+                  # metadata, where tools that redact `data:` still print it.
+                  kubectl create secret docker-registry "${WORK_SLUG}-pull" \
+                      --docker-server="$REGISTRY_HOST" \
+                      --docker-username="$REGISTRY_USERNAME" \
+                      --docker-password="$REGISTRY_PASSWORD" \
+                      -n "$NAMESPACE" \
+                      --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+
+            - name: Provision runtime-env secret
+              # The pages are rendered at build time, so the running server needs
+              # no data-repository credential and no repository secret: only these
+              # values, which the Deployment mounts via envFrom. (An allow-list, so
+              # the kubeconfig, deploy tokens and data tokens never reach the pod.)
+              env:
+                  NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
+                  WORK_SLUG: ${{ github.event.repository.name }}
+                  TENANT_ID: ${{ secrets.TENANT_ID }}
+                  WORK_ID: ${{ secrets.WORK_ID }}
+                  SITE_URL: ${{ steps.site.outputs.url }}
+              run: |
+                  set -euo pipefail
+                  ARGS=()
+                  KEYS=()
+                  for key in TENANT_ID WORK_ID SITE_URL; do
+                      val="${!key:-}"
+                      [[ -z "$val" ]] && continue
+                      ARGS+=(--from-literal="${key}=${val}")
+                      KEYS+=("$key")
+                  done
+                  if [[ ${#ARGS[@]} -gt 0 ]]; then
+                      # --server-side: see the note on the image-pull secret above.
+                      kubectl create secret generic "${WORK_SLUG}-runtime-env" -n "$NAMESPACE" \
+                          "${ARGS[@]}" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+                      printf 'Provisioned %s-runtime-env (%d keys): %s\n' "$WORK_SLUG" "${#KEYS[@]}" "${KEYS[*]}"
+                  else
+                      echo "No runtime values; skipping ${WORK_SLUG}-runtime-env"
+                  fi
+
+            - name: Render and apply manifests
+              env:
+                  IMAGE: ${{ steps.image.outputs.image }}
+                  WORK_SLUG: ${{ github.event.repository.name }}
+                  WORK_ID: ${{ secrets.TENANT_ID }}
+                  NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
+                  REPLICAS: ${{ secrets.K8S_REPLICAS || '1' }}
+                  INGRESS_HOST: ${{ secrets.K8S_INGRESS_HOST }}
+                  INGRESS_CLASS: ${{ secrets.K8S_INGRESS_CLASS }}
+                  TLS_ISSUER: ${{ secrets.K8S_TLS_ISSUER }}
+                  # Additional Ingress hosts (custom domains) next to
+                  # K8S_INGRESS_HOST: comma-separated. Each host gets its own
+                  # `spec.rules` entry and its own `spec.tls` block, so
+                  # cert-manager issues one certificate per host.
+                  EXTRA_HOSTS: ${{ secrets.K8S_EXTRA_HOSTS }}
+              run: |
+                  set -euo pipefail
+
+                  # Pull-secret reference for the Deployment podSpec.
+                  if [[ "$K8S_REGISTRY_KIND" != "github" || "$K8S_REGISTRY_VISIBILITY" != "public" ]]; then
+                      export PULL_SECRET_BLOCK="imagePullSecrets:
+                                - name: ${WORK_SLUG}-pull"
+                  else
+                      export PULL_SECRET_BLOCK=""
+                  fi
+
+                  envsubst < .deploy/k8s-platform/deployment.yaml | kubectl apply -f -
+                  envsubst < .deploy/k8s-platform/service.yaml | kubectl apply -f -
+
+                  # Ingress only when a host is configured. Rendered here (not by
+                  # envsubst of a multi-line block, which breaks YAML indentation).
+                  if [[ -n "$INGRESS_HOST" ]]; then
+                      ANNOTATION_LINES=()
+                      case "${INGRESS_CLASS:-}" in
+                          nginx|*nginx*)
+                              ANNOTATION_LINES+=("nginx.ingress.kubernetes.io/proxy-body-size: 10m")
+                              if [[ -n "$TLS_ISSUER" ]]; then
+                                  ANNOTATION_LINES+=("nginx.ingress.kubernetes.io/ssl-redirect: \"true\"")
+                                  ANNOTATION_LINES+=("cert-manager.io/cluster-issuer: $TLS_ISSUER")
+                              else
+                                  ANNOTATION_LINES+=("nginx.ingress.kubernetes.io/ssl-redirect: \"false\"")
+                              fi
+                              ;;
+                          traefik|*traefik*)
+                              if [[ -n "$TLS_ISSUER" ]]; then
+                                  ANNOTATION_LINES+=("traefik.ingress.kubernetes.io/router.entrypoints: websecure")
+                                  ANNOTATION_LINES+=("traefik.ingress.kubernetes.io/router.tls: \"true\"")
+                                  ANNOTATION_LINES+=("cert-manager.io/cluster-issuer: $TLS_ISSUER")
+                              else
+                                  ANNOTATION_LINES+=("traefik.ingress.kubernetes.io/router.entrypoints: web")
+                              fi
+                              ;;
+                          *)
+                              if [[ -n "$TLS_ISSUER" ]]; then
+                                  ANNOTATION_LINES+=("cert-manager.io/cluster-issuer: $TLS_ISSUER")
+                              fi
+                              ;;
+                      esac
+
+                      # Primary host plus K8S_EXTRA_HOSTS, lower-cased and de-duplicated.
+                      HOSTS=()
+                      seen=" "
+                      add_host() {
+                          local h
+                          h="$(echo "$1" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+                          [[ -z "$h" ]] && return 0
+                          [[ "$seen" == *" $h "* ]] && return 0
+                          HOSTS+=("$h")
+                          seen="${seen}$h "
+                      }
+                      add_host "$INGRESS_HOST"
+                      if [[ -n "${EXTRA_HOSTS:-}" ]]; then
+                          IFS=',' read -r -a extras <<<"$EXTRA_HOSTS"
+                          for h in "${extras[@]}"; do add_host "$h"; done
+                      fi
+                      echo "Ingress hosts (${#HOSTS[@]}): ${HOSTS[*]}"
+
+                      {
+                          echo "apiVersion: networking.k8s.io/v1"
+                          echo "kind: Ingress"
+                          echo "metadata:"
+                          echo "    name: ${WORK_SLUG}"
+                          echo "    namespace: ${NAMESPACE}"
+                          echo "    labels:"
+                          echo "        ever-works.io/managed: \"true\""
+                          echo "        ever-works.io/work-id: \"${WORK_ID}\""
+                          echo "        app.kubernetes.io/name: ${WORK_SLUG}"
+                          echo "        app.kubernetes.io/managed-by: ever-works-k8s-plugin"
+                          if [[ ${#ANNOTATION_LINES[@]} -gt 0 ]]; then
+                              echo "    annotations:"
+                              for line in "${ANNOTATION_LINES[@]}"; do
+                                  echo "        $line"
+                              done
+                          fi
+                          echo "spec:"
+                          if [[ -n "${INGRESS_CLASS:-}" ]]; then
+                              echo "    ingressClassName: ${INGRESS_CLASS}"
+                          fi
+                          echo "    rules:"
+                          for host in "${HOSTS[@]}"; do
+                              echo "        - host: ${host}"
+                              echo "          http:"
+                              echo "              paths:"
+                              echo "                  - path: /"
+                              echo "                    pathType: Prefix"
+                              echo "                    backend:"
+                              echo "                        service:"
+                              echo "                            name: ${WORK_SLUG}"
+                              echo "                            port:"
+                              echo "                                number: 80"
+                          done
+                          if [[ -n "$TLS_ISSUER" ]]; then
+                              echo "    tls:"
+                              for host in "${HOSTS[@]}"; do
+                                  TLS_SECRET_NAME="$(echo "$host" | tr -c 'a-z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//')-tls"
+                                  echo "        - hosts:"
+                                  echo "              - ${host}"
+                                  echo "          secretName: ${TLS_SECRET_NAME}"
+                              done
+                          fi
+                      } | kubectl apply -f -
+                  fi
+
+            - name: Wait for rollout
+              env:
+                  WORK_SLUG: ${{ github.event.repository.name }}
+                  NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
+              run: |
+                  kubectl rollout status "deployment/${WORK_SLUG}" -n "$NAMESPACE" --timeout=10m
+
+            - name: Deployment summary
+              if: success()
+              env:
+                  INGRESS_HOST: ${{ secrets.K8S_INGRESS_HOST }}
+                  EXTRA_HOSTS: ${{ secrets.K8S_EXTRA_HOSTS }}
+                  WORK_SLUG: ${{ github.event.repository.name }}
+                  NAMESPACE: ${{ secrets.K8S_NAMESPACE || 'ever-works' }}
+              run: |
+                  if [[ -n "$INGRESS_HOST" ]]; then
+                      echo "Deployed to https://${INGRESS_HOST}"
+                      if [[ -n "${EXTRA_HOSTS:-}" ]]; then
+                          IFS=',' read -r -a extras <<<"$EXTRA_HOSTS"
+                          for h in "${extras[@]}"; do
+                              h_clean="$(echo "$h" | tr -d '[:space:]')"
+                              [[ -n "$h_clean" ]] && echo "Also serving https://${h_clean}"
+                          done
+                      fi
+                  else
+                      echo "Deployed in cluster: kubectl port-forward svc/${WORK_SLUG} 8080:80 -n ${NAMESPACE}"
+                  fi
