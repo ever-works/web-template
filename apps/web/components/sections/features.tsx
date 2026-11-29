@@ -7,7 +7,7 @@ import {
   Zap,
   type LucideIcon
 } from 'lucide-react';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { Container } from '@/components/ui/container';
 
 // Icons referenced by name from site.config.ts. Add more here as needed.

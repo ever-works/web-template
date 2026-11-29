@@ -18,23 +18,28 @@
   },
   "private": true,
   "scripts": {
+    "predev": "node scripts/clone.cjs",
     "dev": "next dev",
+    "prebuild": "node scripts/clone.cjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "clean": "rm -rf .next node_modules .turbo"
+    "clean": "rm -rf .next node_modules .turbo .content"
   },
   "dependencies": {
+    "@next/env": "^16.4.6",
     "clsx": "^2.1.1",
     "gray-matter": "^4.0.3",
+    "isomorphic-git": "^1.44.19",
     "lucide-react": "^0.548.0",
     "next": "^16.2.6",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "tailwind-merge": "^3.4.1"
+    "tailwind-merge": "^3.4.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

@@ -5,7 +5,8 @@
 # (Service targetPort 3000).
 #
 #   - `pruner`    → `turbo prune @ever-works/web` to isolate the app + its deps.
-#   - `installer` → `pnpm install --frozen-lockfile` then `next build` (standalone).
+#   - `installer` → `pnpm install --frozen-lockfile` then `next build` (standalone),
+#                   reading the data repository when DATA_REPOSITORY is set.
 #   - `runner`    → minimal node image running the standalone server on :3000.
 
 ARG NODE_VERSION=26.12.1-alpine
@@ -60,7 +61,22 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 
 COPY --from=pruner /app/out/full/ .
 
-RUN pnpm exec turbo build --filter=@ever-works/web...
+# The site's data repository, read at build time (apps/web/scripts/clone.cjs):
+# an https clone URL or owner/repo. Empty = the committed content. It is a
+# build-arg, so it must never carry a token.
+ARG DATA_REPOSITORY=""
+ENV DATA_REPOSITORY=${DATA_REPOSITORY}
+
+# The read token for a private data repository: GH_TOKEN, and, when Ever Works
+# runs the site git-token broker, its URL + this site's secret. BuildKit
+# secrets: never in a layer, the image history or a build record.
+RUN --mount=type=secret,id=gh_token \
+    --mount=type=secret,id=site_git_token_url \
+    --mount=type=secret,id=site_git_token_secret \
+    sh -c 'if [ -s /run/secrets/gh_token ]; then export GH_TOKEN=$(cat /run/secrets/gh_token); fi; \
+           if [ -s /run/secrets/site_git_token_url ]; then export EVER_WORKS_SITE_GIT_TOKEN_URL=$(cat /run/secrets/site_git_token_url); fi; \
+           if [ -s /run/secrets/site_git_token_secret ]; then export EVER_WORKS_SITE_GIT_TOKEN_SECRET=$(cat /run/secrets/site_git_token_secret); fi; \
+           pnpm exec turbo build --filter=@ever-works/web...'
 
 # ---- runner ----------------------------------------------------------------
 

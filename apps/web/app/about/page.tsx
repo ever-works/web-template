@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { getAbout } from '@/lib/about';
 import { Container } from '@/components/ui/container';
 import { Cta } from '@/components/sections/cta';

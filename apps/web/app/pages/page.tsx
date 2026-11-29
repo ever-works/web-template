@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { getAllPages, getPageSections, pagesIndexLabel, sectionTitleId } from '@/lib/pages';
 import { Container } from '@/components/ui/container';
 import { PageList } from '@/components/page-list';

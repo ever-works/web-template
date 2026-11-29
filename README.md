@@ -64,6 +64,39 @@ pnpm --filter @ever-works/web start
    the footer under "Pages" and, as far as there is room, in the header menu.
 5. Wire the contact form in **`apps/web/components/contact-form.tsx`** to your email/endpoint.
 
+## Content from a data repository
+
+Set **`DATA_REPOSITORY`** and the build reads the site's copy, posts and pages from that Git
+repository instead of the committed files; leave it unset and nothing changes. This is how an Ever
+Works Work's data repository feeds the site: `pnpm build` and `pnpm dev` first fetch it into
+`apps/web/.content/` (`apps/web/scripts/clone.cjs`), then the pages read it at build time
+(`apps/web/lib/data-repository.ts`).
+
+| Variable | |
+|---|---|
+| `DATA_REPOSITORY` | An https clone URL (`https://github.com/<owner>/<repo>`) or `<owner>/<repo>` on GitHub. Never put a token in it. |
+| `GH_TOKEN` | A read token for a private repository on GitHub. It is only sent to `https://github.com` and never logged. |
+| `EVER_WORKS_SITE_GIT_TOKEN_URL`, `EVER_WORKS_SITE_GIT_TOKEN_SECRET` | The Ever Works token broker, used instead of `GH_TOKEN` when both are set. |
+
+What the build reads:
+
+- **`site.yml`** (`version: 1`): the `SiteConfig` keys of `lib/site.config.ts` except `url` (the
+  site keeps `SITE_URL`), plus `kind` (`blog`, `website`, `knowledge-base` or `landing-page`) and
+  `author` (the byline of a blog's posts). Each key it sets replaces the committed value; a key it
+  leaves out, or sets with the wrong shape, keeps the committed value (and the build log says so).
+  `about` is the exception: without it, the About page shows the built-in story.
+- **`data/<slug>/<slug>.yml`** + **`<slug>.md`**: one entry per folder (`name`, `description`,
+  `updated_at`, `order`, `category`; the body in the `.md` file). A blog's entries are its posts
+  (dated by `updated_at`); a website's are its pages (`/pages/<slug>`, in `order`); a knowledge base's
+  are pages listed under their category's name from `categories.yml`. They replace `content/blog`
+  (and `content/pages` for a website or knowledge base); a landing page has no posts.
+
+When the repository cannot be fetched (unreachable, private without a token, not a URL), has no
+usable `site.yml`, or holds an entry that cannot be read, the build still succeeds with the committed
+files and logs why, each line starting with `[data-repository]`. The build reads the repository's
+default branch; a link that points outside the checkout is never read. With the `Dockerfile`, pass
+`--build-arg DATA_REPOSITORY=...` and the token as a BuildKit secret (`--secret id=gh_token,...`).
+
 ## Deploy
 
 A production `Dockerfile` is included — it produces a standalone Next.js server on port `3000`,

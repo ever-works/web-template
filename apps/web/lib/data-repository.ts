@@ -1,0 +1,562 @@
+import fs from 'fs';
+import path from 'path';
+import { parse as parseYaml } from 'yaml';
+import type { SiteConfig } from './site.config';
+
+/**
+ * Build-time reader for the site's data repository (`DATA_REPOSITORY`).
+ *
+ * `scripts/clone.cjs` (run before `next build` and `next dev`) checks the
+ * repository out into `.content/`. It holds the Ever Works `SiteContent`
+ * v1 copy in `site.yml` (the `SiteConfig` keys except `url`, plus `version`,
+ * `kind` and `author`) and one entry per folder in
+ * `data/<slug>/<slug>.yml` + `<slug>.md`: a blog's posts, a website's pages,
+ * a knowledge base's articles (grouped by their category).
+ *
+ * Everything here falls back to the committed files (`lib/site.config.ts`,
+ * `content/blog`, `content/pages`) when `DATA_REPOSITORY` is unset, when the
+ * checkout is missing, or when what it holds cannot be read, and says why in
+ * the build log. Server-side only (it reads the file system); it imports
+ * nothing through the `@/` alias so `next.config.ts` can load it too.
+ */
+
+/**
+ * Where `scripts/clone.cjs` checks the data repository out. Read at build
+ * time only: the paths below are kept out of output file tracing, so the
+ * checkout is not copied into the server bundle.
+ */
+export const DATA_REPOSITORY_DIR = path.join(/* turbopackIgnore: true */ process.cwd(), '.content');
+
+/** The copy file of a content Work. */
+const SITE_FILE = 'site.yml';
+/** The `SiteContent` version this template reads. */
+const SITE_VERSION = 1;
+/** An entry folder name the template can use as a URL segment and file name. */
+const SAFE_SLUG = /^[a-z0-9][a-z0-9_-]*$/;
+
+/** The kinds of site a `site.yml` can describe, and where their entries go. */
+export type SiteKind = 'blog' | 'landing-page' | 'website' | 'knowledge-base';
+const SITE_KINDS: readonly SiteKind[] = ['blog', 'landing-page', 'website', 'knowledge-base'];
+
+/** The copy `site.yml` sets: `SiteConfig` without `url` (the site reads `SITE_URL`). */
+export type SiteCopy = Partial<Omit<SiteConfig, 'url'>>;
+
+export interface DataPost {
+  slug: string;
+  title: string;
+  description: string;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  author: string;
+  content: string;
+}
+
+export interface DataPage {
+  slug: string;
+  title: string;
+  description: string;
+  order?: number;
+  section?: string;
+  content: string;
+}
+
+/**
+ * The entries a data repository publishes. A folder that is `undefined`
+ * keeps the committed files: a blog has no pages of its own, and a landing
+ * page has neither (its posts folder is empty, as the platform renders it).
+ */
+export interface DataEntries {
+  kind: SiteKind;
+  posts?: DataPost[];
+  pages?: DataPage[];
+}
+
+const LOG_PREFIX = '[data-repository]';
+const logged = new Set<string>();
+
+/** One line per message and process (pages are read many times per build). */
+function log(level: 'info' | 'warn', message: string): void {
+  if (logged.has(message)) return;
+  logged.add(message);
+  (level === 'warn' ? console.warn : console.info)(`${LOG_PREFIX} ${message}`);
+}
+
+/** Thrown for content that is there but cannot be used; the message says what is wrong. */
+class DataRepositoryError extends Error {}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The real checkout directory, or null when the build does not use one:
+ * `DATA_REPOSITORY` unset (a checkout left from an earlier build is then
+ * ignored) or set but not checked out.
+ */
+function checkoutRoot(): string | null {
+  if (!process.env.DATA_REPOSITORY?.trim()) return null;
+  try {
+    const root = fs.realpathSync(/* turbopackIgnore: true */ DATA_REPOSITORY_DIR);
+    if (fs.statSync(/* turbopackIgnore: true */ root).isDirectory()) return root;
+  } catch {
+    // Not there: reported below.
+  }
+  log(
+    'warn',
+    'DATA_REPOSITORY is set but .content/ holds no checkout (the fetch failed or did not run; ' +
+      'see the scripts/clone.cjs output): building with the committed content.'
+  );
+  return null;
+}
+
+/**
+ * `relative` inside the checkout, or null when nothing is there. The data
+ * repository is outside the site's control and a committed symbolic link
+ * is checked out as one, so a path whose real location leaves the checkout
+ * (a link to a file of the build machine) is refused rather than published.
+ */
+function repoPath(root: string, relative: string, kind: 'file' | 'directory'): string | null {
+  const target = path.join(/* turbopackIgnore: true */ root, relative);
+  let real: string;
+  try {
+    real = fs.realpathSync(/* turbopackIgnore: true */ target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      // A link whose target is missing also answers ENOENT: nothing to read.
+      return null;
+    }
+    throw error;
+  }
+  if (real !== root && !real.startsWith(root + path.sep)) {
+    throw new DataRepositoryError(`${relative} links outside the data repository`);
+  }
+  const stat = fs.statSync(/* turbopackIgnore: true */ real);
+  if (kind === 'file' ? !stat.isFile() : !stat.isDirectory()) {
+    throw new DataRepositoryError(`${relative} is not a ${kind}`);
+  }
+  return real;
+}
+
+function readRepoFile(root: string, relative: string): string | null {
+  const file = repoPath(root, relative, 'file');
+  return file === null ? null : fs.readFileSync(/* turbopackIgnore: true */ file, 'utf8');
+}
+
+/**
+ * YAML as the platform writes it (the `yaml` package). Duplicate keys,
+ * which a hand edit can leave, keep the last value, as the platform reads
+ * them.
+ */
+function parseYamlFile(source: string, relative: string): unknown {
+  try {
+    try {
+      return parseYaml(source);
+    } catch (error) {
+      if (!errorMessage(error).includes('Map keys must be unique')) throw error;
+      return parseYaml(source, { uniqueKeys: false });
+    }
+  } catch (error) {
+    throw new DataRepositoryError(
+      `${relative} is not valid YAML (${errorMessage(error).split('\n')[0]})`
+    );
+  }
+}
+
+// ---- site.yml --------------------------------------------------------------
+
+/** What the build reads from `site.yml`, or why it reads nothing. */
+type SiteFile =
+  | { ok: true; site: Record<string, unknown>; kind: string }
+  | { ok: false; reason: string; silent?: boolean };
+
+let siteFile: SiteFile | undefined;
+
+function readSiteFile(): SiteFile {
+  if (siteFile) return siteFile;
+  const root = checkoutRoot();
+  if (!root) {
+    siteFile = { ok: false, reason: 'no data repository', silent: true };
+    return siteFile;
+  }
+  try {
+    const source = readRepoFile(root, SITE_FILE);
+    if (source === null) {
+      siteFile = { ok: false, reason: `the data repository has no ${SITE_FILE}` };
+    } else {
+      const site = parseYamlFile(source, SITE_FILE);
+      if (!isPlainObject(site)) {
+        siteFile = { ok: false, reason: `${SITE_FILE} is not a mapping` };
+      } else if (site.version !== SITE_VERSION) {
+        siteFile = {
+          ok: false,
+          reason: `${SITE_FILE} has version ${JSON.stringify(site.version ?? null)}, this template reads version ${SITE_VERSION}`
+        };
+      } else {
+        siteFile = { ok: true, site, kind: typeof site.kind === 'string' ? site.kind : '' };
+      }
+    }
+  } catch (error) {
+    siteFile = { ok: false, reason: errorMessage(error) };
+  }
+  return siteFile;
+}
+
+/**
+ * Shape checks for the copy. Each answers the value with only the keys the
+ * template knows (an extra key never reaches a component), leaves out an
+ * optional key that is missing or null, and throws on a wrong type, naming
+ * the field. Numbers are accepted as text (a hand-edited `price: 29`).
+ */
+type Shape<T> = (value: unknown, at: string) => T;
+
+function fail(at: string, expected: string): never {
+  throw new DataRepositoryError(`${at} must be ${expected}`);
+}
+
+const text: Shape<string> = (value, at) => {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return fail(at, 'text');
+};
+
+const flag: Shape<boolean> = (value, at) =>
+  typeof value === 'boolean' ? value : fail(at, 'true or false');
+
+function optional<T>(shape: Shape<T>): Shape<T | undefined> {
+  return (value, at) => (value === undefined || value === null ? undefined : shape(value, at));
+}
+
+function list<T>(shape: Shape<T>): Shape<T[]> {
+  return (value, at) =>
+    Array.isArray(value) ? value.map((item, i) => shape(item, `${at}[${i}]`)) : fail(at, 'a list');
+}
+
+function record<T extends object>(fields: { [K in keyof T]-?: Shape<T[K]> }): Shape<T> {
+  return (value, at) => {
+    if (!isPlainObject(value)) return fail(at, 'a mapping');
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(fields) as (keyof T & string)[]) {
+      const field = fields[key](value[key], `${at}.${key}`);
+      if (field !== undefined) out[key] = field;
+    }
+    return out as T;
+  };
+}
+
+const link = record<{ label: string; href: string }>({ label: text, href: text });
+
+type Copy = Omit<SiteConfig, 'url'>;
+
+/** Every `SiteConfig` key but `url`, in the template's order. */
+const COPY_SHAPES: { [K in keyof Copy]-?: Shape<Copy[K]> } = {
+  name: text,
+  domain: text,
+  tagline: text,
+  description: text,
+  nav: list(link),
+  cta: link,
+  hero: record<SiteConfig['hero']>({
+    badge: optional(text),
+    title: text,
+    highlight: text,
+    subtitle: text,
+    primary: link,
+    secondary: optional(link)
+  }),
+  logos: list(text),
+  features: record<SiteConfig['features']>({
+    eyebrow: text,
+    title: text,
+    subtitle: text,
+    items: list(record({ icon: text, title: text, description: text }))
+  }),
+  steps: record<SiteConfig['steps']>({
+    eyebrow: text,
+    title: text,
+    subtitle: text,
+    items: list(record({ title: text, description: text }))
+  }),
+  pricing: record<SiteConfig['pricing']>({
+    eyebrow: text,
+    title: text,
+    subtitle: text,
+    plans: list(
+      record<SiteConfig['pricing']['plans'][number]>({
+        name: text,
+        price: text,
+        period: optional(text),
+        description: text,
+        features: list(text),
+        cta: link,
+        highlighted: optional(flag)
+      })
+    )
+  }),
+  testimonials: record<SiteConfig['testimonials']>({
+    eyebrow: text,
+    title: text,
+    items: list(record({ quote: text, author: text, role: text }))
+  }),
+  faq: record<SiteConfig['faq']>({
+    title: text,
+    items: list(record({ question: text, answer: text }))
+  }),
+  finalCta: record<SiteConfig['finalCta']>({ title: text, subtitle: text, primary: link }),
+  about: optional(
+    record<NonNullable<SiteConfig['about']>>({
+      eyebrow: optional(text),
+      title: text,
+      body: list(text),
+      values: optional(list(record({ title: text, description: text })))
+    })
+  ),
+  footer: record<SiteConfig['footer']>({
+    columns: list(record({ title: text, links: list(link) })),
+    social: list(link),
+    legal: text
+  })
+};
+
+/** `SiteConfig` keys a site may leave out; `site.yml` decides them (absent = none). */
+export type OptionalCopyKey = 'about';
+const OPTIONAL_COPY_KEYS: readonly OptionalCopyKey[] = ['about'];
+
+function isOptionalCopyKey(key: keyof Copy): key is OptionalCopyKey {
+  return (OPTIONAL_COPY_KEYS as readonly string[]).includes(key);
+}
+
+/** What `next.config.ts` inlines for `lib/site.ts`. */
+export interface SiteCopyOverlay {
+  copy: SiteCopy;
+  /** Optional keys `site.yml` leaves out: the site shows none. */
+  remove: OptionalCopyKey[];
+}
+
+/**
+ * The copy to lay over the committed `siteConfig`, key by key: each
+ * top-level key `site.yml` sets with the right shape replaces the committed
+ * value whole (as the platform's renderer rewrites the file); a required key
+ * it lacks, or sets with the wrong shape, keeps the committed value; an
+ * optional key (`about`) follows `site.yml`, so a missing `about` shows the
+ * template's own story. Null when there is no usable `site.yml`. Logs what
+ * it skipped; called once per build by `next.config.ts`.
+ */
+export function readSiteCopy(): SiteCopyOverlay | null {
+  const file = readSiteFile();
+  if (!file.ok) {
+    if (!file.silent) log('warn', `Site copy: ${file.reason}; using lib/site.config.ts.`);
+    return null;
+  }
+  const copy: Record<string, unknown> = {};
+  const remove: OptionalCopyKey[] = [];
+  const missing: string[] = [];
+  for (const key of Object.keys(COPY_SHAPES) as (keyof Copy)[]) {
+    const value = file.site[key];
+    if (value === undefined || value === null) {
+      if (isOptionalCopyKey(key)) remove.push(key);
+      else missing.push(key);
+      continue;
+    }
+    try {
+      copy[key] = COPY_SHAPES[key](value, `${SITE_FILE} ${key}`);
+    } catch (error) {
+      log('warn', `${errorMessage(error)}; keeping the committed "${key}".`);
+    }
+  }
+  if (missing.length) {
+    log('info', `${SITE_FILE} does not set ${missing.join(', ')}; keeping the committed values.`);
+  }
+  log(
+    'info',
+    `Site copy read from the data repository's ${SITE_FILE} (kind "${file.kind || 'none'}").`
+  );
+  return { copy: copy as SiteCopy, remove };
+}
+
+// ---- entries ---------------------------------------------------------------
+
+/** `YYYY-MM-DD` from a stored `updated_at` (`yyyy-MM-dd HH:mm`), else the build day. */
+function postDate(updatedAt: unknown): string {
+  if (updatedAt instanceof Date && !Number.isNaN(updatedAt.getTime())) {
+    return updatedAt.toISOString().slice(0, 10);
+  }
+  if (typeof updatedAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(updatedAt)) {
+    return updatedAt.slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+interface Item {
+  slug: string;
+  data: Record<string, unknown>;
+  markdown: string;
+}
+
+/**
+ * Every entry under `data/`: a folder per entry, its fields in
+ * `<slug>.yml` (or `.yaml`) and its body in `<slug>.md` (else the item's
+ * `markdown` field). A folder without a YAML file or without a body is
+ * not an entry, as on the platform; a folder whose name is not a safe slug
+ * is skipped with a warning. Throws on a file that cannot be read.
+ */
+function readItems(root: string): Item[] {
+  const dataDir = repoPath(root, 'data', 'directory');
+  if (!dataDir) return [];
+  const items: Item[] = [];
+  const names = fs
+    .readdirSync(/* turbopackIgnore: true */ dataDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  for (const slug of names) {
+    if (!SAFE_SLUG.test(slug)) {
+      log('warn', `data/${slug}: not a lower-case slug (a-z, 0-9, - and _), skipped.`);
+      continue;
+    }
+    let relative = `data/${slug}/${slug}.yml`;
+    let source = readRepoFile(root, relative);
+    if (source === null) {
+      relative = `data/${slug}/${slug}.yaml`;
+      source = readRepoFile(root, relative);
+    }
+    if (source === null) continue;
+    const parsed = parseYamlFile(source, relative);
+    if (parsed === null || parsed === undefined) continue;
+    if (!isPlainObject(parsed)) throw new DataRepositoryError(`${relative} is not a mapping`);
+    const body = readRepoFile(root, `data/${slug}/${slug}.md`);
+    const markdown = body ?? (typeof parsed.markdown === 'string' ? parsed.markdown : '');
+    if (!markdown.trim()) continue;
+    items.push({ slug, data: parsed, markdown: markdown.trim() });
+  }
+  return items;
+}
+
+function plainText(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+}
+
+/**
+ * Category id -> display name, from `categories.yml` (or
+ * `categories/categories.yml`). A missing or misshapen file gives an empty
+ * map: articles then keep their category ids as section names.
+ */
+function readSectionNames(root: string): Map<string, string> {
+  const names = new Map<string, string>();
+  let list: unknown;
+  try {
+    const inFolder = repoPath(root, 'categories', 'directory') !== null;
+    const relative = inFolder ? 'categories/categories.yml' : 'categories.yml';
+    const source = readRepoFile(root, relative);
+    list = source === null ? [] : parseYamlFile(source, relative);
+  } catch (error) {
+    log('warn', `Sections: ${errorMessage(error)}; using category ids as section names.`);
+    return names;
+  }
+  if (!Array.isArray(list)) return names;
+  for (const category of list) {
+    if (!isPlainObject(category)) continue;
+    const { id, name } = category;
+    if (typeof id === 'string' && typeof name === 'string' && name.trim()) names.set(id, name);
+  }
+  return names;
+}
+
+/** The section of an article: its (first) category's display name, else the stored id. */
+function sectionOf(category: unknown, names: ReadonlyMap<string, string>): string | undefined {
+  const first = Array.isArray(category) ? category[0] : category;
+  const id =
+    typeof first === 'string'
+      ? first
+      : isPlainObject(first) && typeof first.id === 'string'
+        ? first.id
+        : '';
+  const section = (names.get(id) ?? id).replace(/\s+/g, ' ').trim();
+  return section || undefined;
+}
+
+function toPost(item: Item, author: string): DataPost {
+  return {
+    slug: item.slug,
+    title: plainText(item.data.name) || item.slug,
+    description: plainText(item.data.description),
+    date: postDate(item.data.updated_at),
+    author,
+    content: item.markdown
+  };
+}
+
+function toPage(item: Item, names: ReadonlyMap<string, string> | null): DataPage {
+  const order = item.data.order;
+  // The keys of a committed page (`lib/pages.ts` `readPage`), in its order.
+  const page: DataPage = {
+    slug: item.slug,
+    title: plainText(item.data.name).trim() || item.slug,
+    description: plainText(item.data.description).trim(),
+    order: typeof order === 'number' && Number.isFinite(order) ? order : undefined,
+    content: item.markdown
+  };
+  const section = names ? sectionOf(item.data.category, names) : undefined;
+  if (section) page.section = section;
+  return page;
+}
+
+let entries: DataEntries | null | undefined;
+
+/**
+ * The posts and pages the data repository publishes, by the `kind` in its
+ * `site.yml`: a blog's entries are its posts; a website's are its pages; a
+ * knowledge base's are pages listed under their section; a landing page
+ * has no posts. Null (use the committed folders) without a data repository,
+ * without a usable `site.yml` or an entry that cannot be read.
+ */
+export function getDataEntries(): DataEntries | null {
+  if (entries !== undefined) return entries;
+  entries = null;
+  const file = readSiteFile();
+  if (!file.ok) {
+    if (!file.silent)
+      log('warn', `Posts and pages: ${file.reason}; using content/blog and content/pages.`);
+    return entries;
+  }
+  const kind = file.kind as SiteKind;
+  if (!SITE_KINDS.includes(kind)) {
+    log(
+      'warn',
+      `Posts and pages: ${SITE_FILE} kind ${JSON.stringify(file.kind)} is not one of ` +
+        `${SITE_KINDS.join(', ')}; using content/blog and content/pages.`
+    );
+    return entries;
+  }
+  const root = checkoutRoot();
+  if (!root) return entries;
+  try {
+    if (kind === 'landing-page') {
+      entries = { kind, posts: [] };
+    } else {
+      const items = readItems(root);
+      if (kind === 'blog') {
+        const name = plainText(file.site.name);
+        const author =
+          typeof file.site.author === 'string' ? file.site.author : name ? `The ${name} team` : '';
+        entries = { kind, posts: items.map((item) => toPost(item, author)) };
+      } else {
+        const names = kind === 'knowledge-base' ? readSectionNames(root) : null;
+        entries = { kind, posts: [], pages: items.map((item) => toPage(item, names)) };
+      }
+    }
+  } catch (error) {
+    log('warn', `Posts and pages: ${errorMessage(error)}; using content/blog and content/pages.`);
+    entries = null;
+    return entries;
+  }
+  log(
+    'info',
+    `Entries read from the data repository (kind "${kind}"): ` +
+      `${entries.posts?.length ?? 'committed'} post(s), ${entries.pages?.length ?? 'committed'} page(s).`
+  );
+  return entries;
+}

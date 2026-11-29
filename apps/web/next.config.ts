@@ -1,5 +1,10 @@
 import path from 'path';
 import type { NextConfig } from 'next';
+import { readSiteCopy } from './lib/data-repository';
+
+// The data repository's `site.yml` copy, checked once per build (see
+// `lib/data-repository.ts`). Null without a data repository.
+const siteCopy = readSiteCopy();
 
 const nextConfig: NextConfig = {
   // `standalone` produces a self-contained server bundle for the Docker/k8s
@@ -11,7 +16,12 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(__dirname, '../..'),
   poweredByHeader: false,
   trailingSlash: false,
-  reactStrictMode: true
+  reactStrictMode: true,
+  // Inlined at build time so client components read the same copy as the
+  // server (`lib/site.ts`). Empty without a data repository.
+  env: {
+    WEB_TEMPLATE_SITE_COPY: siteCopy ? JSON.stringify(siteCopy) : ''
+  }
 };
 
 export default nextConfig;

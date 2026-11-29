@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { hasPricingPage } from '@/lib/sections';
 import { Pricing } from '@/components/sections/pricing';
 import { Faq } from '@/components/sections/faq';
