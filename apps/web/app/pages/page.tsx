@@ -56,8 +56,8 @@ export default function PagesIndexPage() {
             </section>
           ))}
           {others.length > 0 && (
-            <section aria-labelledby="other-pages--title">
-              <h2 id="other-pages--title" className="text-2xl font-semibold tracking-tight">
+            <section aria-labelledby="pages--other">
+              <h2 id="pages--other" className="text-2xl font-semibold tracking-tight">
                 Other pages
               </h2>
               <div className="mt-6">
