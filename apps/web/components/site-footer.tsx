@@ -1,8 +1,12 @@
 import Link from 'next/link';
 import { siteConfig } from '@/lib/site.config';
+import { liveLinks } from '@/lib/sections';
 import { Container } from '@/components/ui/container';
 
 export function SiteFooter() {
+  const columns = siteConfig.footer.columns
+    .map((col) => ({ ...col, links: liveLinks(col.links) }))
+    .filter((col) => col.links.length > 0);
   return (
     <footer data-component="site-footer" className="border-t border-border bg-muted/40">
       <Container className="py-14">
@@ -17,7 +21,7 @@ export function SiteFooter() {
             <p className="mt-4 max-w-xs text-sm text-muted-foreground">{siteConfig.description}</p>
           </div>
 
-          {siteConfig.footer.columns.map((col) => (
+          {columns.map((col) => (
             <div key={col.title}>
               <h3 className="text-sm font-semibold">{col.title}</h3>
               <ul className="mt-4 space-y-3">

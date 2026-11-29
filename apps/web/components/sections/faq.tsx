@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 export function Faq() {
   const { faq } = siteConfig;
   const [openIndex, setOpenIndex] = useState<number | null>(0);
+  if (!faq?.items?.length) return null;
 
   return (
     <section id="faq" data-component="faq" className="py-24 sm:py-28">

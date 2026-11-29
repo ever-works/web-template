@@ -51,7 +51,9 @@ pnpm --filter @ever-works/web start
 
 1. Edit **`apps/web/lib/site.config.ts`** — name, tagline, nav, hero, features, pricing, FAQ, footer.
    The About page reads the optional `about` block (`eyebrow`, `title`, `body` paragraphs, `values`
-   cards); leave it out to keep the built-in story.
+   cards); leave it out to keep the built-in story. Home sections are optional: leave `logos`,
+   `features.items`, `steps.items`, `testimonials.items`, `pricing.plans` or `faq.items` empty and that
+   section is not shown (`/pricing` returns 404 when it has neither plans nor FAQs).
 2. Adjust the design tokens (colors, radius, fonts) in **`apps/web/app/globals.css`** (`@theme`).
 3. Add blog posts as Markdown files in **`apps/web/content/blog/`** (frontmatter: `title`,
    `description`, `date`, `author`).

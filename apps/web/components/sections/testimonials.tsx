@@ -3,6 +3,7 @@ import { Container } from '@/components/ui/container';
 
 export function Testimonials() {
   const { testimonials } = siteConfig;
+  if (!testimonials?.items?.length) return null;
   return (
     <section data-component="testimonials" className="border-y border-border bg-muted/30 py-24 sm:py-28">
       <Container>
