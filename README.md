@@ -113,7 +113,10 @@ A production `Dockerfile` is included — it produces a standalone Next.js serve
 ready for Kubernetes (the Ever Works `@ever-works/k8s-plugin`) or any container host. It also builds
 on Vercel and other Next.js hosts with no changes. Every page is rendered at build time, so the
 site's public base URL is a build input too: `--build-arg SITE_URL=https://...` (empty = the default
-in `lib/site.config.ts`).
+in `lib/site.config.ts`). A remote Vercel build without `SITE_URL`, while that default is still the
+template's placeholder, uses the Vercel host instead: a production deployment uses the project's
+production host (`VERCEL_PROJECT_PRODUCTION_URL`, its shortest custom domain), a preview its own
+host (`VERCEL_URL`). To pin another host, set `SITE_URL` in the Vercel project.
 
 ### Workflows
 
@@ -126,7 +129,7 @@ variables and secrets below:
 | `k8s-build.yml` | push to `develop` / `stage` / `main` / `master`, manual | Builds the image and pushes `ghcr.io/<owner>/<repo>:<dev\|stage\|prod>` and `:sha-<commit>` (for a Kubernetes deploy that runs that image). For a platform-managed site, Ever Works runs this file with its own builder. |
 | `deploy_prod.yaml` | push to `main` | Calls `deploy_vercel.yaml` or `deploy_k8s.yaml`, by the `DEPLOY_PROVIDER` variable (`vercel` / `k8s`). |
 | `deploy_vercel.yaml` | dispatch, call | Creates or updates the Vercel project named like the repository, writes its build environment, deploys (remote build, local build as fallback). |
-| `deploy_k8s.yaml` | dispatch, call | Builds and pushes the image, then applies `.deploy/k8s-platform/` with the `K8S_*` secrets (kubeconfig in `K8S_TOKEN`); production only. When `deploy_prod.yaml` calls it, its job runs only if the variable `GHA_K8S_DEPLOY_ENABLED` is `true`. |
+| `deploy_k8s.yaml` | dispatch, call | Builds and pushes the image, then applies `.deploy/k8s-platform/` with the `K8S_*` secrets (kubeconfig in `K8S_TOKEN`, optional context in `K8S_KUBE_CONTEXT`); production only. Stops before the build when `K8S_CLUSTER_SOURCE` names a platform-managed cluster (anything but `custom-kubeconfig`; unset = a repository set up by hand, allowed) or `K8S_TOKEN` is missing. When `deploy_prod.yaml` calls it, its job runs only if the variable `GHA_K8S_DEPLOY_ENABLED` is `true`. |
 
 The data repository is read at build time, so every build gets it:
 
