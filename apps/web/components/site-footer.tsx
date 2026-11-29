@@ -1,16 +1,27 @@
 import Link from 'next/link';
 import { siteConfig } from '@/lib/site.config';
 import { liveLinks } from '@/lib/sections';
+import { getPageLinks } from '@/lib/pages';
 import { Container } from '@/components/ui/container';
 
 export function SiteFooter() {
   const columns = siteConfig.footer.columns
     .map((col) => ({ ...col, links: liveLinks(col.links) }))
     .filter((col) => col.links.length > 0);
+  // The site's Markdown pages get a column of their own, unless the footer links them already.
+  const linked = new Set(columns.flatMap((col) => col.links.map((link) => link.href)));
+  const pageLinks = getPageLinks().filter((link) => !linked.has(link.href));
+  if (pageLinks.length > 0) columns.push({ title: 'Pages', links: pageLinks });
   return (
     <footer data-component="site-footer" className="border-t border-border bg-muted/40">
       <Container className="py-14">
-        <div className="grid gap-10 md:grid-cols-[1.5fr_repeat(3,1fr)]">
+        <div
+          className={
+            pageLinks.length > 0 && columns.length === 4
+              ? 'grid gap-10 md:grid-cols-[1.5fr_repeat(4,1fr)]'
+              : 'grid gap-10 md:grid-cols-[1.5fr_repeat(3,1fr)]'
+          }
+        >
           <div>
             <Link href="/" className="flex items-center gap-2 font-semibold">
               <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-foreground">
@@ -21,8 +32,8 @@ export function SiteFooter() {
             <p className="mt-4 max-w-xs text-sm text-muted-foreground">{siteConfig.description}</p>
           </div>
 
-          {columns.map((col) => (
-            <div key={col.title}>
+          {columns.map((col, i) => (
+            <div key={`${i}-${col.title}`}>
               <h3 className="text-sm font-semibold">{col.title}</h3>
               <ul className="mt-4 space-y-3">
                 {col.links.map((link) => (
