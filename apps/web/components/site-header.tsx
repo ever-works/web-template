@@ -4,12 +4,14 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Menu, X } from 'lucide-react';
 import { siteConfig } from '@/lib/site.config';
+import { liveLinks } from '@/lib/sections';
 import { Container } from '@/components/ui/container';
 import { ButtonLink } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/theme-toggle';
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const nav = liveLinks(siteConfig.nav);
 
   return (
     <header data-component="site-header" className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
@@ -22,7 +24,7 @@ export function SiteHeader() {
         </Link>
 
         <nav className="hidden items-center gap-8 md:flex">
-          {siteConfig.nav.map((item) => (
+          {nav.map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -56,7 +58,7 @@ export function SiteHeader() {
       {open && (
         <div className="border-t border-border md:hidden">
           <Container className="flex flex-col gap-1 py-4">
-            {siteConfig.nav.map((item) => (
+            {nav.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
