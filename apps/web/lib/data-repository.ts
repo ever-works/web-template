@@ -41,6 +41,8 @@ const SITE_FILE = 'site.yml';
 const SITE_VERSION = 1;
 /** An entry folder name the template can use as a URL segment and file name. */
 const SAFE_SLUG = /^[a-z0-9][a-z0-9_-]*$/;
+/** A folder name the platform accepts in `data/` (its `SAFE_SLUG_PATTERN`). */
+const STORED_SLUG = /^[a-zA-Z0-9_-]+$/;
 
 /** The kinds of site a `site.yml` can describe, and where their entries go. */
 export type SiteKind = 'blog' | 'landing-page' | 'website' | 'knowledge-base';
@@ -110,7 +112,9 @@ function checkoutRoot(): string | null {
   const value = process.env.DATA_REPOSITORY?.trim();
   if (!value) return null;
   try {
-    const root = fs.realpathSync(/* turbopackIgnore: true */ DATA_REPOSITORY_DIR);
+    // `.native`: the spelling on disk, so a comparison by name cannot be
+    // dodged by case (`.GIT`) or a short name (`GIT~1`) on Windows and macOS.
+    const root = fs.realpathSync.native(/* turbopackIgnore: true */ DATA_REPOSITORY_DIR);
     const marker = path.join(/* turbopackIgnore: true */ root, SOURCE_MARKER);
     if (fs.lstatSync(/* turbopackIgnore: true */ marker).isFile()) {
       const { source } = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ marker, 'utf8'));
@@ -138,7 +142,7 @@ function repoPath(root: string, relative: string, kind: 'file' | 'directory'): s
   const target = path.join(/* turbopackIgnore: true */ root, relative);
   let real: string;
   try {
-    real = fs.realpathSync(/* turbopackIgnore: true */ target);
+    real = fs.realpathSync.native(/* turbopackIgnore: true */ target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       // A link whose target is missing also answers ENOENT: nothing to read.
@@ -210,9 +214,6 @@ function readSiteFile(): SiteFile {
       const site = parseYamlFile(source, SITE_FILE);
       if (!isPlainObject(site)) {
         siteFile = { ok: false, reason: `${SITE_FILE} is not a mapping` };
-      } else if (typeof site.name !== 'string') {
-        // The platform's own rule: without a name, the copy is not used.
-        siteFile = { ok: false, reason: `${SITE_FILE} has no name` };
       } else if (site.version !== SITE_VERSION) {
         siteFile = {
           ok: false,
@@ -374,6 +375,12 @@ export function readSiteCopy(): SiteCopyOverlay | null {
     if (!file.silent) log('warn', `Site copy: ${file.reason}; using lib/site.config.ts.`);
     return null;
   }
+  // The platform's rule: a site.yml without a name is not used as copy (its
+  // entries still are).
+  if (typeof file.site.name !== 'string') {
+    log('warn', `Site copy: ${SITE_FILE} has no name; using lib/site.config.ts.`);
+    return null;
+  }
   const copy: Record<string, unknown> = {};
   const remove: OptionalCopyKey[] = [];
   const missing: string[] = [];
@@ -425,12 +432,40 @@ interface Item {
   markdown: string;
 }
 
+/** The platform's `slugifyText` (`packages/agent/src/utils/text.utils.ts`). */
+function slugifyText(text: string): string {
+  return text
+    .normalize('NFKD')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\w-]+/g, '')
+    .replace(/--+/g, '-');
+}
+
+/**
+ * The platform's `entrySlug`: where its renderer publishes an entry whose
+ * folder name is not a lower-case slug (a hand-made `My-Post`), derived
+ * from its title, with a hash when the title has no Latin letters.
+ */
+function entrySlug(title: string): string {
+  const slug = slugifyText(title)
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .replace(/[-_]{2,}/g, '-');
+  if (SAFE_SLUG.test(slug)) return slug;
+  const hash = crypto.createHash('sha256').update(title.trim().normalize('NFC')).digest('hex');
+  return `post-${hash.slice(0, 8)}`;
+}
+
 /**
  * Every entry under `data/`: a folder per entry, its fields in
- * `<slug>.yml` (or `.yaml`) and its body in `<slug>.md` (else the item's
- * `markdown` field). A folder without a YAML file or without a body is
- * not an entry, as on the platform; a folder whose name is not a safe slug
- * is skipped with a warning. Throws on a file that cannot be read.
+ * `<folder>.yml` (or `.yaml`) and its body in `<folder>.md` (else the
+ * item's `markdown` field). A folder without a YAML file or without a body
+ * is not an entry, as on the platform. An entry is published under its
+ * folder name when that is a lower-case slug, else under the platform's
+ * `entrySlug` of its title; two entries with one slug: the later wins, as
+ * when the platform writes both files. A folder name the platform would
+ * not store is skipped with a warning. Throws on a file that cannot be read.
  */
 function readItems(root: string): Item[] {
   const dataDir = repoPath(root, 'data', 'directory');
@@ -441,24 +476,30 @@ function readItems(root: string): Item[] {
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
-  for (const slug of names) {
-    if (!SAFE_SLUG.test(slug)) {
-      log('warn', `data/${slug}: not a lower-case slug (a-z, 0-9, - and _), skipped.`);
+  for (const folder of names) {
+    if (!STORED_SLUG.test(folder)) {
+      log(
+        'warn',
+        `data/${folder}: not a valid entry folder name (A-Z, a-z, 0-9, - and _), skipped.`
+      );
       continue;
     }
-    let relative = `data/${slug}/${slug}.yml`;
+    let relative = `data/${folder}/${folder}.yml`;
     let source = readRepoFile(root, relative);
     if (source === null) {
-      relative = `data/${slug}/${slug}.yaml`;
+      relative = `data/${folder}/${folder}.yaml`;
       source = readRepoFile(root, relative);
     }
     if (source === null) continue;
     const parsed = parseYamlFile(source, relative);
     if (parsed === null || parsed === undefined) continue;
     if (!isPlainObject(parsed)) throw new DataRepositoryError(`${relative} is not a mapping`);
-    const body = readRepoFile(root, `data/${slug}/${slug}.md`);
+    const body = readRepoFile(root, `data/${folder}/${folder}.md`);
     const markdown = body ?? (typeof parsed.markdown === 'string' ? parsed.markdown : '');
     if (!markdown.trim()) continue;
+    const slug = SAFE_SLUG.test(folder) ? folder : entrySlug(plainText(parsed.name));
+    const at = items.findIndex((item) => item.slug === slug);
+    if (at >= 0) items.splice(at, 1);
     items.push({ slug, data: parsed, markdown: markdown.trim() });
   }
   return items;
@@ -568,9 +609,10 @@ export function getDataEntries(): DataEntries | null {
     } else {
       const items = readItems(root);
       if (kind === 'blog') {
-        const name = plainText(file.site.name);
+        // As the platform's renderer: no byline when site.yml has no name.
+        const { name, author: byline } = file.site;
         const author =
-          typeof file.site.author === 'string' ? file.site.author : name ? `The ${name} team` : '';
+          typeof name !== 'string' ? '' : typeof byline === 'string' ? byline : `The ${name} team`;
         entries = { kind, posts: items.map((item) => toPost(item, author)) };
       } else {
         const names = kind === 'knowledge-base' ? readSectionNames(root) : null;

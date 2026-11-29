@@ -82,6 +82,30 @@ function removeCheckout() {
   remove(CONTENT_DIR);
 }
 
+/**
+ * Wait without an event loop (a few hundred milliseconds at most, between
+ * rename attempts).
+ */
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Rename, retried for a moment: on Windows an antivirus or the indexer often
+ * holds freshly written files briefly (EPERM / EBUSY / EACCES).
+ */
+function renameWithRetry(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      if (attempt >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(error && error.code)) throw error;
+      pause(200);
+    }
+  }
+}
+
 /** Staging folders left by an interrupted fetch. */
 function removeStaging() {
   let names = [];
@@ -128,10 +152,20 @@ function reason(error) {
   return code && !message.startsWith(code) ? `${code}: ${message}` : message;
 }
 
+/** This run's staging folder, and whether its fetch is complete (in .content/). */
+const staging = `${CONTENT_DIR}.tmp-${process.pid}`;
+let fetched = false;
+
 // Never fail the build over the data repository, whatever goes wrong.
 function giveUp(error) {
-  removeCheckout();
-  warn(`Data repository step failed (${reason(error)}): building with the committed content.`);
+  remove(staging);
+  if (fetched) {
+    // A late error after a complete fetch: keep the checkout.
+    warn(`Ignoring an error after the fetch completed (${reason(error)}).`);
+  } else {
+    removeCheckout();
+    warn(`Data repository step failed (${reason(error)}): building with the committed content.`);
+  }
   process.exit(0);
 }
 process.on('uncaughtException', giveUp);
@@ -163,7 +197,6 @@ async function main() {
 
   // Into a fresh folder, moved into place only once complete, so a failed or
   // interrupted fetch never leaves a half checkout for the build to read.
-  const staging = `${CONTENT_DIR}.tmp-${process.pid}`;
   let done = false;
   const timer = setTimeout(() => {
     if (done) process.exit(0);
@@ -192,7 +225,8 @@ async function main() {
       path.join(staging, SOURCE_MARKER),
       JSON.stringify({ source: sourceId(raw), commit })
     );
-    fs.renameSync(staging, CONTENT_DIR);
+    renameWithRetry(staging, CONTENT_DIR);
+    fetched = true;
     info(`Fetched ${describe(url)} at ${commit.slice(0, 12)} into .content/.`);
   } catch (error) {
     remove(staging);
