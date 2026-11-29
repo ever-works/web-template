@@ -3,7 +3,9 @@
  *
  * This is the file to edit (by hand or via Ever Works AI generation) to turn
  * the template into a real product/landing site. Nothing else needs to change
- * for a basic launch — every section reads from here.
+ * for a basic launch — every section reads from here, through `lib/site.ts`,
+ * which lays the data repository's `site.yml` over it when the build has one
+ * (`DATA_REPOSITORY`). Components import `siteConfig` from `@/lib/site`.
  */
 
 export interface NavItem {

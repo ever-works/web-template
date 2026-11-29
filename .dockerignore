@@ -2,6 +2,8 @@
 **/.next
 **/dist
 **/.turbo
+**/.content
+**/.content.tmp-*
 **/.git
 **/.env
 **/.env.*.local
