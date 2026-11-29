@@ -56,7 +56,8 @@ pnpm --filter @ever-works/web start
    section is not shown (`/pricing` returns 404 when it has neither plans nor FAQs).
 2. Adjust the design tokens (colors, radius, fonts) in **`apps/web/app/globals.css`** (`@theme`).
 3. Add blog posts as Markdown files in **`apps/web/content/blog/`** (frontmatter: `title`,
-   `description`, `date`, `author`).
+   `description`, `date`, `author`). When there are posts, the home page shows the three newest
+   under "Latest posts"; with none, the section is not shown.
 4. Wire the contact form in **`apps/web/components/contact-form.tsx`** to your email/endpoint.
 
 ## Deploy
