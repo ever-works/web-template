@@ -1,7 +1,9 @@
 import { siteConfig } from '@/lib/site.config';
 import { Container } from '@/components/ui/container';
 
+/** Hidden when `siteConfig.logos` is empty. */
 export function LogoCloud() {
+  if (!siteConfig.logos?.length) return null;
   return (
     <section data-component="logo-cloud" className="border-y border-border bg-muted/30 py-12">
       <Container>
