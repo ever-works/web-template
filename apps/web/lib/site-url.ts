@@ -3,22 +3,45 @@
  * sitemap at build time.
  *
  * `lib/site.config.ts` reads `SITE_URL` (a deploy sets it to the host it
- * serves); when it is set, that url stands. A Vercel build often has no
- * `SITE_URL`, and the declared url would then be the template's placeholder,
- * so there the project's production host (`VERCEL_PROJECT_PRODUCTION_URL`: its
- * shortest custom domain, else its `vercel.app` one) is used, else this
- * deployment's own host (`VERCEL_URL`). Anywhere else the declared url stands.
- * Vercel sets both without a scheme.
+ * serves); when it is set, that url stands. A url written into
+ * `lib/site.config.ts` by hand stands too. Only when the declared url is still
+ * a template placeholder (`https://acme.com` in this template,
+ * `https://example.com` in a site whose copy Ever Works generated) and the
+ * build runs on Vercel, it becomes the Vercel host:
+ *   - a production deployment (`VERCEL_ENV=production`): the project's
+ *     production host (`VERCEL_PROJECT_PRODUCTION_URL`: its shortest custom
+ *     domain, else its `vercel.app` one), else the deployment's own host;
+ *   - any other deployment (preview, a custom environment): the deployment's
+ *     own host (`VERCEL_URL`), so a preview never names the production host
+ *     (as the Kubernetes images: only production gets it).
+ * Vercel sets these system variables (without a scheme) when the project
+ * exposes them, its default. To pin another host (say `www.` when the shortest
+ * custom domain is the apex), set `SITE_URL` in the Vercel project.
  */
-export function resolveSiteUrl(
-  declared: string,
-  siteUrl: string | undefined,
-  vercelProductionHost: string | undefined,
-  vercelDeploymentHost: string | undefined
-): string {
-  if (siteUrl) return declared;
-  const host = hostOf(vercelProductionHost) || hostOf(vercelDeploymentHost);
+export interface SiteUrlEnv {
+  siteUrl?: string;
+  vercelEnv?: string;
+  vercelProductionHost?: string;
+  vercelDeploymentHost?: string;
+}
+
+/** Hosts of the template's placeholder urls. */
+const PLACEHOLDER_HOSTS = new Set(['acme.com', 'example.com']);
+
+export function resolveSiteUrl(declared: string, env: SiteUrlEnv): string {
+  if (env.siteUrl || !isPlaceholder(declared)) return declared;
+  const deployment = hostOf(env.vercelDeploymentHost);
+  const host =
+    env.vercelEnv === 'production' ? hostOf(env.vercelProductionHost) || deployment : deployment;
   return host ? `https://${host}` : declared;
+}
+
+function isPlaceholder(url: string): boolean {
+  try {
+    return PLACEHOLDER_HOSTS.has(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 /** `value` without a scheme or trailing slashes; '' when it is empty. */

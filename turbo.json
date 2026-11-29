@@ -9,6 +9,7 @@
         "STANDALONE_BUILD",
         "NEXT_PUBLIC_*",
         "SITE_URL",
+        "VERCEL_ENV",
         "VERCEL_PROJECT_PRODUCTION_URL",
         "VERCEL_URL",
         "DATA_REPOSITORY"

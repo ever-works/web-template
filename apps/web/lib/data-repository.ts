@@ -48,7 +48,7 @@ const STORED_SLUG = /^[a-zA-Z0-9_-]+$/;
 export type SiteKind = 'blog' | 'landing-page' | 'website' | 'knowledge-base';
 const SITE_KINDS: readonly SiteKind[] = ['blog', 'landing-page', 'website', 'knowledge-base'];
 
-/** The copy `site.yml` sets: `SiteConfig` without `url` (the site reads `SITE_URL`). */
+/** The copy `site.yml` sets: `SiteConfig` without `url` (`SITE_URL`, `lib/site-url.ts`). */
 export type SiteCopy = Partial<Omit<SiteConfig, 'url'>>;
 
 export interface DataPost {
