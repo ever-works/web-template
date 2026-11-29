@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { Container } from '@/components/ui/container';
 import { ContactForm } from '@/components/contact-form';
 

@@ -1,7 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import matter from 'gray-matter';
-import { siteConfig, type NavItem } from '@/lib/site.config';
+import type { NavItem } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
+import { getDataEntries } from '@/lib/data-repository';
 
 /**
  * Site pages: Markdown files in `content/pages/<slug>.md`, published at
@@ -10,6 +12,8 @@ import { siteConfig, type NavItem } from '@/lib/site.config';
  * optional `section`. Pages that share a `section` are listed together on
  * the `/pages` index and in the footer; a site whose pages have no section
  * shows them exactly as before (no index, a "Pages" footer column).
+ * A website's pages and a knowledge base's articles come from the data
+ * repository instead when the build has one (`lib/data-repository.ts`).
  * Read at build time (static generation).
  */
 const PAGES_DIR = path.join(process.cwd(), 'content', 'pages');
@@ -68,23 +72,33 @@ function byOrderThenTitle(a: PageMeta, b: PageMeta): number {
   return a.title.localeCompare(b.title);
 }
 
+/** The data repository's pages, or undefined when the committed folder is used. */
+function dataRepositoryPages(): Page[] | undefined {
+  return getDataEntries()?.pages;
+}
+
 /** Every page, in nav order. Empty when `content/pages` does not exist. */
 export function getAllPages(): PageMeta[] {
-  if (!fs.existsSync(PAGES_DIR)) return [];
-  return fs
-    .readdirSync(PAGES_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
-    .map((entry) => entry.name.replace(/\.md$/, ''))
-    .filter((slug) => SAFE_SLUG.test(slug))
-    .map((slug) => {
-      const { content: _content, ...meta } = readPage(slug);
-      return meta;
-    })
-    .sort(byOrderThenTitle);
+  const fromRepository = dataRepositoryPages();
+  let pages: Page[];
+  if (fromRepository) {
+    pages = fromRepository;
+  } else {
+    if (!fs.existsSync(PAGES_DIR)) return [];
+    pages = fs
+      .readdirSync(PAGES_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => entry.name.replace(/\.md$/, ''))
+      .filter((slug) => SAFE_SLUG.test(slug))
+      .map(readPage);
+  }
+  return pages.map(({ content: _content, ...meta }) => meta).sort(byOrderThenTitle);
 }
 
 export function getPage(slug: string): Page | null {
   if (!SAFE_SLUG.test(slug)) return null;
+  const fromRepository = dataRepositoryPages();
+  if (fromRepository) return fromRepository.find((page) => page.slug === slug) ?? null;
   try {
     return readPage(slug);
   } catch {

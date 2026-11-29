@@ -1,4 +1,4 @@
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { Container } from '@/components/ui/container';
 
 /** Hidden when `siteConfig.logos` is empty. */

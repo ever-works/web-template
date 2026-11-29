@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { Container } from '@/components/ui/container';
 import { cn } from '@/lib/utils';
 

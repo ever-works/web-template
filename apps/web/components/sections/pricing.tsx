@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { Container } from '@/components/ui/container';
 import { ButtonLink } from '@/components/ui/button';
 import { cn } from '@/lib/utils';

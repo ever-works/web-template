@@ -7,7 +7,7 @@ import {
   Zap,
   type LucideIcon
 } from 'lucide-react';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { Container } from '@/components/ui/container';
 
 // Icons referenced by name from site.config.ts. Add more here as needed.
@@ -34,7 +34,8 @@ export function Features() {
 
         <div className="mt-16 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {features.items.map((item) => {
-            const Icon = ICONS[item.icon] ?? Sparkles;
+            // Own keys only: a name like `constructor` must not pick an object method.
+            const Icon = Object.hasOwn(ICONS, item.icon) ? ICONS[item.icon] : Sparkles;
             return (
               <div
                 key={item.title}
