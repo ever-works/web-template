@@ -4,6 +4,7 @@ import './globals.css';
 // Ever Works AI customization edits — keep it plain CSS (no Tailwind directives).
 import '../src/styles/theme.css';
 import { siteConfig } from '@/lib/site.config';
+import { getPageLinks } from '@/lib/pages';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
 
@@ -44,7 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="min-h-screen bg-background text-foreground">
-        <SiteHeader />
+        <SiteHeader pages={getPageLinks()} />
         <main>{children}</main>
         <SiteFooter />
       </body>

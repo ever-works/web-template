@@ -22,6 +22,7 @@ const ICONS: Record<string, LucideIcon> = {
 
 export function Features() {
   const { features } = siteConfig;
+  if (!features?.items?.length) return null;
   return (
     <section id="features" data-component="features" className="py-24 sm:py-28">
       <Container>
