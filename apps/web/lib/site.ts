@@ -1,5 +1,6 @@
 import { siteConfig as committedSiteConfig, type SiteConfig } from './site.config';
 import type { SiteCopyOverlay } from './data-repository';
+import { resolveSiteUrl } from './site-url';
 
 /**
  * The site's copy as the pages render it: `lib/site.config.ts`, with the
@@ -10,6 +11,12 @@ import type { SiteCopyOverlay } from './data-repository';
  * the result as `WEB_TEMPLATE_SITE_COPY`, so client components (the header,
  * the FAQ) get the same copy as the server without reading files. Without a
  * data repository the value is empty and this is `lib/site.config.ts` as is.
+ *
+ * `url` is `lib/site.config.ts`'s, except on a Vercel build without
+ * `SITE_URL`, where it is the Vercel host (`lib/site-url.ts`). Only the server
+ * renders it (metadata, `robots.txt`, sitemap). It is applied here, not in
+ * `lib/site.config.ts`, because that file's `siteConfig` literal is rewritten
+ * as a whole when Ever Works generates the site's copy.
  */
 function withDataRepositoryCopy(config: SiteConfig, inlined: string | undefined): SiteConfig {
   if (!inlined) return config;
@@ -19,7 +26,16 @@ function withDataRepositoryCopy(config: SiteConfig, inlined: string | undefined)
   return merged;
 }
 
-export const siteConfig: SiteConfig = withDataRepositoryCopy(
-  committedSiteConfig,
-  process.env.WEB_TEMPLATE_SITE_COPY
+function withPublicUrl(config: SiteConfig): SiteConfig {
+  const url = resolveSiteUrl(
+    config.url,
+    process.env.SITE_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_URL
+  );
+  return url === config.url ? config : { ...config, url };
+}
+
+export const siteConfig: SiteConfig = withPublicUrl(
+  withDataRepositoryCopy(committedSiteConfig, process.env.WEB_TEMPLATE_SITE_COPY)
 );
