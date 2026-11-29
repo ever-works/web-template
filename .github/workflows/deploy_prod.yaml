@@ -1,0 +1,39 @@
+name: Production deployment
+# A push to `main` deploys the site with the provider named by the repository
+# variable DEPLOY_PROVIDER (Ever Works sets it): `vercel` or `k8s`. Any other
+# value (or none) deploys nothing from here; a platform-managed deploy builds
+# its image with k8s-build.yml and is applied by the platform itself.
+on:
+    push:
+        branches:
+          - main
+
+permissions:
+  contents: read
+  deployments: write
+  # Required by the called deploy_k8s.yaml to push the built image to GHCR. A
+  # reusable workflow cannot exceed its caller's permissions.
+  packages: write
+
+concurrency:
+  group: ${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+    Vercel:
+        if: ${{ vars.DEPLOY_PROVIDER == 'vercel' }}
+        uses: ./.github/workflows/deploy_vercel.yaml
+        secrets: inherit
+        with:
+            environment: production
+
+    # Kubernetes deploy from this workflow: build -> push -> kubectl apply of
+    # .deploy/k8s-platform/. Activated when DEPLOY_PROVIDER is 'k8s'; mutually
+    # exclusive with the Vercel job above. deploy_k8s.yaml runs only where the
+    # runner can reach the cluster (see its GHA_K8S_DEPLOY_ENABLED gate).
+    K8s:
+        if: ${{ vars.DEPLOY_PROVIDER == 'k8s' }}
+        uses: ./.github/workflows/deploy_k8s.yaml
+        secrets: inherit
+        with:
+            environment: production

@@ -70,18 +70,45 @@ ENV DATA_REPOSITORY=${DATA_REPOSITORY}
 # see a change in the data repository itself, so without this a builder with a
 # layer cache can reuse an earlier build of this step and ship old content;
 # pass it (or build with --no-cache-filter installer) when the data changes.
+# The workflows in .github/workflows compute it (.github/scripts/data-repository-ref.sh).
+#
+# When it names a commit (the builder could read the repository), a build that
+# then cannot fetch the repository FAILS instead of falling back to the
+# committed content: a failed step is never cached, so no cache entry under a
+# data commit ever holds a build without that data. Any other value (empty,
+# `unresolved-...`) keeps the fallback.
 ARG DATA_REPOSITORY_REF=""
+# "true": also fail when the data repository is set but could not be fetched
+# and the builder could not read it either (the committed content is then only
+# a placeholder, not the site).
+ARG DATA_REPOSITORY_REQUIRED=""
+# The site's public base URL (canonical URLs, Open Graph, sitemap.xml,
+# robots.txt). Every page is rendered at build time, so it is a build-arg:
+# setting SITE_URL on the running container changes nothing. Empty = the
+# committed default in lib/site.config.ts.
+ARG SITE_URL=""
 
 # The read token for a private data repository: GH_TOKEN, and, when Ever Works
 # runs the site git-token broker, its URL + this site's secret. BuildKit
-# secrets: never in a layer, the image history or a build record.
+# secrets: never in a layer, the image history or a build record. The data
+# checkout (.content/) is removed in the same step, so no layer keeps it: the
+# image only needs the pages built from it.
 RUN --mount=type=secret,id=gh_token \
     --mount=type=secret,id=site_git_token_url \
     --mount=type=secret,id=site_git_token_secret \
     sh -c 'if [ -s /run/secrets/gh_token ]; then export GH_TOKEN=$(cat /run/secrets/gh_token); fi; \
            if [ -s /run/secrets/site_git_token_url ]; then export EVER_WORKS_SITE_GIT_TOKEN_URL=$(cat /run/secrets/site_git_token_url); fi; \
            if [ -s /run/secrets/site_git_token_secret ]; then export EVER_WORKS_SITE_GIT_TOKEN_SECRET=$(cat /run/secrets/site_git_token_secret); fi; \
-           pnpm exec turbo build --filter=@ever-works/web...'
+           pnpm exec turbo build --filter=@ever-works/web...; status=$?; \
+           if [ "$status" -eq 0 ] && [ -n "$(printf %s "$DATA_REPOSITORY" | tr -d "[:space:]")" ] && [ ! -f apps/web/.content/.git/web-template-source.json ]; then \
+             case "$DATA_REPOSITORY_REF" in \
+               ""|unresolved-*) case "$DATA_REPOSITORY_REQUIRED" in true|TRUE|True|1) \
+                   echo "[data-repository] DATA_REPOSITORY_REQUIRED is true and the data repository could not be fetched: failing the build." >&2; status=1 ;; esac ;; \
+               *) echo "[data-repository] DATA_REPOSITORY_REF names a commit, but the build could not fetch the data repository: failing rather than caching a build without it." >&2; status=1 ;; \
+             esac; \
+           fi; \
+           rm -rf apps/web/.content apps/web/.content.tmp-* apps/web/.next/standalone/apps/web/.content; \
+           exit $status'
 
 # ---- runner ----------------------------------------------------------------
 

@@ -1,0 +1,78 @@
+# Applied by .github/workflows/deploy_k8s.yaml through `envsubst`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+    name: ${WORK_SLUG}
+    namespace: ${NAMESPACE}
+    labels:
+        ever-works.io/managed: "true"
+        ever-works.io/work-id: "${WORK_ID}"
+        app.kubernetes.io/name: ${WORK_SLUG}
+        app.kubernetes.io/managed-by: ever-works-k8s-plugin
+spec:
+    replicas: ${REPLICAS}
+    selector:
+        matchLabels:
+            app.kubernetes.io/name: ${WORK_SLUG}
+    strategy:
+        type: RollingUpdate
+        rollingUpdate:
+            maxSurge: 1
+            maxUnavailable: 0
+    template:
+        metadata:
+            labels:
+                ever-works.io/managed: "true"
+                ever-works.io/work-id: "${WORK_ID}"
+                app.kubernetes.io/name: ${WORK_SLUG}
+                app.kubernetes.io/managed-by: ever-works-k8s-plugin
+        spec:
+            ${PULL_SECRET_BLOCK}
+            containers:
+                - name: app
+                  image: ${IMAGE}
+                  imagePullPolicy: IfNotPresent
+                  ports:
+                      - containerPort: 3000
+                        name: http
+                  startupProbe:
+                      httpGet:
+                          path: /
+                          port: http
+                      periodSeconds: 5
+                      timeoutSeconds: 5
+                      failureThreshold: 24
+                  readinessProbe:
+                      httpGet:
+                          path: /
+                          port: http
+                      periodSeconds: 10
+                      timeoutSeconds: 5
+                      failureThreshold: 3
+                  livenessProbe:
+                      httpGet:
+                          path: /
+                          port: http
+                      periodSeconds: 15
+                      timeoutSeconds: 10
+                      failureThreshold: 6
+                  # A standalone Next.js server for pages rendered at build time:
+                  # no background work, no data fetching at runtime.
+                  resources:
+                      requests:
+                          cpu: 50m
+                          memory: 160Mi
+                      limits:
+                          cpu: 1000m
+                          memory: 512Mi
+                  envFrom:
+                      - secretRef:
+                          name: ${WORK_SLUG}-runtime-env
+                          optional: true
+                  env:
+                      - name: NODE_ENV
+                        value: production
+                      - name: PORT
+                        value: "3000"
+                      - name: HOSTNAME
+                        value: 0.0.0.0

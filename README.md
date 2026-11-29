@@ -111,7 +111,39 @@ installer`), or an unchanged site repository can reuse an earlier build with old
 
 A production `Dockerfile` is included — it produces a standalone Next.js server on port `3000`,
 ready for Kubernetes (the Ever Works `@ever-works/k8s-plugin`) or any container host. It also builds
-on Vercel and other Next.js hosts with no changes.
+on Vercel and other Next.js hosts with no changes. Every page is rendered at build time, so the
+site's public base URL is a build input too: `--build-arg SITE_URL=https://...` (empty = the default
+in `lib/site.config.ts`).
+
+### Workflows
+
+Ever Works copies `.github/` into every site repository generated from this template. Its deploys
+dispatch the `deploy_*` files (it keeps only those enabled on GitHub Actions) and set most of the
+variables and secrets below:
+
+| Workflow | Runs on | Does |
+|---|---|---|
+| `k8s-build.yml` | push to `develop` / `stage` / `main` / `master`, manual | Builds the image and pushes `ghcr.io/<owner>/<repo>:<dev\|stage\|prod>` and `:sha-<commit>` (for a Kubernetes deploy that runs that image). For a platform-managed site, Ever Works runs this file with its own builder. |
+| `deploy_prod.yaml` | push to `main` | Calls `deploy_vercel.yaml` or `deploy_k8s.yaml`, by the `DEPLOY_PROVIDER` variable (`vercel` / `k8s`). |
+| `deploy_vercel.yaml` | dispatch, call | Creates or updates the Vercel project named like the repository, writes its build environment, deploys (remote build, local build as fallback). |
+| `deploy_k8s.yaml` | dispatch, call | Builds and pushes the image, then applies `.deploy/k8s-platform/` with the `K8S_*` secrets (kubeconfig in `K8S_TOKEN`); production only. When `deploy_prod.yaml` calls it, its job runs only if the variable `GHA_K8S_DEPLOY_ENABLED` is `true`. |
+
+The data repository is read at build time, so every build gets it:
+
+| Name | Kind | |
+|---|---|---|
+| `DATA_REPOSITORY_URL` | variable | The data repository's https clone URL, no credentials. Unset = the committed content. |
+| `GH_TOKEN` | secret | Read token for a private data repository (`deploy_vercel.yaml`, `deploy_k8s.yaml`). |
+| `DATA_REPOSITORY_TOKEN` | secret | The same for `k8s-build.yml`, under a name of its own so that a broader `GH_TOKEN` a builder may hold never reaches the build. Ever Works does not set it: give it a token that can only read this site's data repository. |
+| `EVER_WORKS_SITE_GIT_TOKEN_URL`, `EVER_WORKS_SITE_GIT_TOKEN_SECRET` | secrets | The Ever Works token broker (all three workflows). |
+| `DATA_REPOSITORY_REQUIRED` | variable | `true`: an image build that cannot fetch the data repository fails instead of publishing the committed content. |
+| `SITE_URL` | variable | The public base URL rendered into the pages (production image only in `k8s-build.yml`). |
+
+Image builds also pass the data repository's current commit (`DATA_REPOSITORY_REF`, from
+`.github/scripts/data-repository-ref.sh`), so a new data commit rebuilds the pages even when the
+site repository did not change; when the builder could read that commit, a build that then cannot
+fetch it fails rather than leave a cache entry without the data. Tokens reach the image build only
+as BuildKit secrets.
 
 ## License
 

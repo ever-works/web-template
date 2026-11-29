@@ -1,0 +1,137 @@
+name: k8s-build
+# Builds this site's container image (Dockerfile) and pushes it to GHCR as
+# ghcr.io/<owner>/<repository>:<dev|stage|prod> and :sha-<commit>. A Kubernetes
+# deploy (for example the Ever Works k8s plugin) runs that image.
+#
+# The site reads its data repository at BUILD time (every page is rendered
+# then), so the build gets:
+#   - vars.DATA_REPOSITORY_URL: the data repository's https clone URL (an
+#     Actions variable; no credentials in it). Unset = the committed content.
+#   - its commit (DATA_REPOSITORY_REF, computed below), so a new data commit
+#     rebuilds the pages even when this repository did not change.
+#   - a read token for a private data repository, as BuildKit secrets only
+#     (never a build-arg, a layer or a log): secrets.DATA_REPOSITORY_TOKEN, or
+#     the Ever Works site git-token broker pair. The token has its own name so
+#     that a broader GH_TOKEN a builder may hold never reaches the site build.
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop, stage, main, master]
+concurrency:
+  group: k8s-build-${{ github.ref }}
+  # A push cancels the build of an older commit of the same branch. A manual
+  # dispatch waits for it instead (it builds the branch head, which includes that
+  # commit). One group per branch keeps two builds from publishing the same tag.
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+permissions:
+  contents: read
+  packages: write
+# docker/build-push-action uploads a build record artifact and a job summary for every build.
+# The record holds every build-arg value in plain text, and on a public repo anyone signed in to
+# GitHub can download it, so neither is produced. (BuildKit `secrets:` are never recorded.)
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: false
+  DOCKER_BUILD_SUMMARY: false
+
+jobs:
+  build:
+    runs-on: ${{ vars.RUNNER_LINUX_X64_4 || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # REPO-AGNOSTIC on purpose: Ever Works copies this file verbatim into every
+      # site repository generated from this template, so the image is always the
+      # repository's OWN package (the only one its GITHUB_TOKEN can write).
+      # Lower-cased: GHCR refuses upper-case image names.
+      - id: t
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            develop) tag=dev ;;
+            stage) tag=stage ;;
+            main|master) tag=prod ;;
+            *) tag="${GITHUB_REF_NAME//\//-}" ;;
+          esac
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${OWNER,,}/${REPO,,}" >> "$GITHUB_OUTPUT"
+      # The script never fails; if it cannot run at all, a value no earlier build
+      # used, so the data step is not served from the cache.
+      - id: data
+        name: Data repository commit
+        env:
+          DATA_REPOSITORY: ${{ vars.DATA_REPOSITORY_URL }}
+          DATA_REPOSITORY_TOKEN: ${{ secrets.DATA_REPOSITORY_TOKEN }}
+          EVER_WORKS_SITE_GIT_TOKEN_URL: ${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_URL }}
+          EVER_WORKS_SITE_GIT_TOKEN_SECRET: ${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_SECRET }}
+        run: |
+          ref="$(bash .github/scripts/data-repository-ref.sh)" || ref="unresolved-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(date +%s)"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+      # The optional npm cache, only when it answers from here (the image build
+      # runs on this host): an unreachable one would fail the in-image install.
+      - id: npm
+        name: npm cache
+        env:
+          VERDACCIO_REGISTRY: ${{ vars.VERDACCIO_REGISTRY }}
+        run: |
+          registry=""
+          if [ -n "$VERDACCIO_REGISTRY" ] && \
+             curl -fs --connect-timeout 5 --max-time 15 -o /dev/null "${VERDACCIO_REGISTRY%/}/-/ping"; then
+            registry="$VERDACCIO_REGISTRY"
+            echo "npm registry for the image build: the configured npm cache."
+          else
+            echo "npm registry for the image build: public npm."
+          fi
+          echo "registry=${registry}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          # VERDACCIO_REGISTRY: the npm cache checked above ('' = public npm).
+          # Integrity hashes are still verified by pnpm.
+          #
+          # DATA_REPOSITORY_REQUIRED: the repository variable of that name ('true'
+          # fails a build that could not fetch the data repository instead of
+          # publishing the committed content; see the Dockerfile).
+          #
+          # SITE_URL: the site's public base URL, from this repository's own SITE_URL
+          # Actions variable (Ever Works sets it to the production host it serves).
+          # Production image only: the :dev and :stage images run on hosts of their
+          # own, and naming the production host there would make them duplicates of
+          # it. Every other image gets '' (the template's default).
+          build-args: |
+            VERDACCIO_REGISTRY=${{ steps.npm.outputs.registry }}
+            DATA_REPOSITORY=${{ vars.DATA_REPOSITORY_URL }}
+            DATA_REPOSITORY_REF=${{ steps.data.outputs.ref }}
+            DATA_REPOSITORY_REQUIRED=${{ vars.DATA_REPOSITORY_REQUIRED }}
+            SITE_URL=${{ steps.t.outputs.tag == 'prod' && vars.SITE_URL || '' }}
+            GITHUB_REPOSITORY=${{ github.repository }}
+            GITHUB_SHA=${{ github.sha }}
+          # Empty values are skipped by the action (with a warning naming the id,
+          # never a value); the Dockerfile then builds without that secret.
+          secrets: |
+            gh_token=${{ secrets.DATA_REPOSITORY_TOKEN }}
+            site_git_token_url=${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_URL }}
+            site_git_token_secret=${{ secrets.EVER_WORKS_SITE_GIT_TOKEN_SECRET }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # No provenance / SBOM attestation: a provenance attestation records the
+          # build-args and is pushed next to the image. (It would also turn the
+          # image into a manifest list.)
+          provenance: false
+          sbom: false
+          # :sha-<commit> names the site commit; a rebuild for a new data commit
+          # publishes it again with the new content.
+          tags: |
+            ${{ steps.t.outputs.image }}:${{ steps.t.outputs.tag }}
+            ${{ steps.t.outputs.image }}:sha-${{ github.sha }}
+          cache-from: type=registry,ref=${{ steps.t.outputs.image }}:buildcache
+          cache-to: type=registry,ref=${{ steps.t.outputs.image }}:buildcache,mode=max
