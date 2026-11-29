@@ -1,7 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import matter from 'gray-matter';
+import { getDataEntries } from '@/lib/data-repository';
 
+/**
+ * Blog posts: Markdown files in `content/blog/<slug>.md` (front matter
+ * `title`, `description`, `date`, `author`), or a blog's posts from its data
+ * repository when the build has one (`lib/data-repository.ts`).
+ */
 const BLOG_DIR = path.join(process.cwd(), 'content', 'blog');
 
 export interface PostMeta {
@@ -41,20 +47,32 @@ function readPost(fileName: string): Post {
   };
 }
 
+/** The data repository's posts, or undefined when the committed folder is used. */
+function dataRepositoryPosts(): Post[] | undefined {
+  return getDataEntries()?.posts;
+}
+
 /** All posts, newest first. Read at build time (static generation). */
 export function getAllPosts(): PostMeta[] {
-  if (!fs.existsSync(BLOG_DIR)) return [];
-  return fs
-    .readdirSync(BLOG_DIR)
-    .filter((f) => f.endsWith('.md'))
-    .map((f) => {
-      const { content: _content, ...meta } = readPost(f);
-      return meta;
-    })
+  const fromRepository = dataRepositoryPosts();
+  let posts: Post[];
+  if (fromRepository) {
+    posts = fromRepository;
+  } else {
+    if (!fs.existsSync(BLOG_DIR)) return [];
+    posts = fs
+      .readdirSync(BLOG_DIR)
+      .filter((f) => f.endsWith('.md'))
+      .map(readPost);
+  }
+  return posts
+    .map(({ content: _content, ...meta }) => meta)
     .sort((a, b) => (a.date < b.date ? 1 : -1));
 }
 
 export function getPost(slug: string): Post | null {
+  const fromRepository = dataRepositoryPosts();
+  if (fromRepository) return fromRepository.find((post) => post.slug === slug) ?? null;
   try {
     return readPost(`${slug}.md`);
   } catch {

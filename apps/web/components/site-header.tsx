@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Menu, X } from 'lucide-react';
-import { siteConfig, type NavItem } from '@/lib/site.config';
+import type { NavItem } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { liveLinks } from '@/lib/sections';
 import { HEADER_LIMITS, withPageLinks } from '@/lib/nav';
 import { Container } from '@/components/ui/container';

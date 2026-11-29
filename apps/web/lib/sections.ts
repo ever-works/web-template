@@ -1,4 +1,4 @@
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 
 /**
  * Home sections are optional: each one renders only when its list in

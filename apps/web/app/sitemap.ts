@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig } from '@/lib/site';
 import { getAllPosts } from '@/lib/blog';
 import { hasPricingPage } from '@/lib/sections';
 import { getAllPages, getPageSections, PAGES_INDEX_HREF } from '@/lib/pages';
