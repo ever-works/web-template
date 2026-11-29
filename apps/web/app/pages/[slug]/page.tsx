@@ -3,7 +3,13 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { getAllPages, getPage, getPageSections, sectionHref } from '@/lib/pages';
+import {
+  getAllPages,
+  getPage,
+  getPageSections,
+  morePagesInSection,
+  sectionHref
+} from '@/lib/pages';
 import { Container } from '@/components/ui/container';
 import { Cta } from '@/components/sections/cta';
 import { PageList } from '@/components/page-list';
@@ -39,9 +45,7 @@ export default async function SitePage({ params }: { params: Promise<{ slug: str
   const section = page.section
     ? getPageSections().find((group) => group.pages.some((p) => p.slug === page.slug))
     : undefined;
-  const more = section
-    ? section.pages.filter((p) => p.slug !== page.slug).slice(0, MORE_IN_SECTION)
-    : [];
+  const more = section ? morePagesInSection(section, page.slug, MORE_IN_SECTION) : [];
 
   // Built so that a page without a section has exactly the element tree it
   // had before sections existed.

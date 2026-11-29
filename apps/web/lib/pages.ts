@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import matter from 'gray-matter';
-import type { NavItem } from '@/lib/site.config';
+import { siteConfig, type NavItem } from '@/lib/site.config';
 
 /**
  * Site pages: Markdown files in `content/pages/<slug>.md`, published at
@@ -52,9 +52,12 @@ function readPage(slug: string): Page {
     order: data.order !== undefined && Number.isFinite(order) ? order : undefined,
     content
   };
-  if (typeof data.section === 'string' && data.section.trim()) {
-    page.section = data.section.trim();
-  }
+  // A section written as a number (`section: 2024`) is kept as text.
+  const section =
+    typeof data.section === 'string' || typeof data.section === 'number'
+      ? String(data.section).replace(/\s+/g, ' ').trim()
+      : '';
+  if (section) page.section = section;
   return page;
 }
 
@@ -115,7 +118,7 @@ function sectionAnchor(title: string, index: number, taken: Set<string>): string
   const base =
     title
       .normalize('NFKD')
-      .replace(/[̀-ͯ]/g, '')
+      .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || `section-${index + 1}`;
@@ -123,6 +126,15 @@ function sectionAnchor(title: string, index: number, taken: Set<string>): string
   for (let n = 2; taken.has(anchor); n++) anchor = `${base}-${n}`;
   taken.add(anchor);
   return anchor;
+}
+
+/**
+ * Element ids derived from a section's anchor (`<anchor>--title`). Anchors
+ * never contain `--` (runs of other characters collapse into one hyphen),
+ * so a derived id can never equal another section's anchor.
+ */
+export function sectionTitleId(section: Pick<PageSection, 'anchor'>): string {
+  return `${section.anchor}--title`;
 }
 
 /**
@@ -136,7 +148,7 @@ export function getPageSections(): PageSection[] {
   const taken = new Set<string>();
   for (const page of getAllPages()) {
     if (!page.section) continue;
-    const key = page.section.toLocaleLowerCase();
+    const key = page.section.toLowerCase();
     let group = groups.get(key);
     if (!group) {
       group = {
@@ -149,6 +161,37 @@ export function getPageSections(): PageSection[] {
     group.pages.push(page);
   }
   return [...groups.values()];
+}
+
+/**
+ * The label the site's own links give the `/pages` index (for example
+ * "Articles"), else "Pages".
+ */
+export function pagesIndexLabel(): string {
+  const links = [...siteConfig.nav, ...siteConfig.footer.columns.flatMap((col) => col.links)];
+  return links.find((link) => link.href === PAGES_INDEX_HREF)?.label.trim() || 'Pages';
+}
+
+/**
+ * The page links the header adds to the site's own nav: the pages without a
+ * section and, when pages have sections, the `/pages` index (it is not added
+ * twice when the nav links it already). On a site whose pages have no
+ * section, every page, as before.
+ */
+export function getHeaderPageLinks(): NavItem[] {
+  const links = getUnsectionedPageLinks();
+  if (getPageSections().length === 0) return links;
+  return [{ label: pagesIndexLabel(), href: PAGES_INDEX_HREF }, ...links];
+}
+
+/**
+ * Up to `count` other pages of `page`'s section: the ones after it, then
+ * from the start of the section, so every page is linked from another.
+ */
+export function morePagesInSection(section: PageSection, slug: string, count: number): PageMeta[] {
+  const at = section.pages.findIndex((page) => page.slug === slug);
+  const after = [...section.pages.slice(at + 1), ...section.pages.slice(0, Math.max(at, 0))];
+  return after.filter((page) => page.slug !== slug).slice(0, count);
 }
 
 /** The `/pages` index link for a section's heading. */

@@ -101,8 +101,8 @@ function FooterSections({ sections }: { sections: PageSection[] }) {
       className="mb-12 grid gap-10 border-b border-border pb-12 sm:grid-cols-2 lg:grid-cols-4"
     >
       {sections.map((section) => (
-        <div key={section.anchor}>
-          <h3 className="text-sm font-semibold">
+        <div key={section.anchor} className="min-w-0">
+          <h3 className="break-words text-sm font-semibold">
             <Link href={sectionHref(section)} className="transition-colors hover:text-primary">
               {section.title}
             </Link>
@@ -112,7 +112,7 @@ function FooterSections({ sections }: { sections: PageSection[] }) {
               <li key={page.slug}>
                 <Link
                   href={`/pages/${page.slug}`}
-                  className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+                  className="break-words text-sm text-muted-foreground transition-colors hover:text-foreground"
                 >
                   {page.title}
                 </Link>
@@ -124,7 +124,7 @@ function FooterSections({ sections }: { sections: PageSection[] }) {
                   href={sectionHref(section)}
                   className="text-sm font-medium text-foreground transition-colors hover:text-primary"
                 >
-                  View all
+                  View all<span className="sr-only"> in {section.title}</span>
                 </Link>
               </li>
             )}

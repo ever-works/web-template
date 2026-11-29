@@ -1,18 +1,12 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { siteConfig } from '@/lib/site.config';
-import { getAllPages, getPageSections, PAGES_INDEX_HREF } from '@/lib/pages';
+import { getAllPages, getPageSections, pagesIndexLabel, sectionTitleId } from '@/lib/pages';
 import { Container } from '@/components/ui/container';
 import { PageList } from '@/components/page-list';
 
-/** The index's title: the label the site's own links give it, else "Pages". */
-function indexTitle(): string {
-  const links = [...siteConfig.nav, ...siteConfig.footer.columns.flatMap((col) => col.links)];
-  return links.find((link) => link.href === PAGES_INDEX_HREF)?.label.trim() || 'Pages';
-}
-
 export function generateMetadata(): Metadata {
-  return { title: indexTitle(), description: siteConfig.description };
+  return { title: pagesIndexLabel(), description: siteConfig.description };
 }
 
 /**
@@ -27,12 +21,12 @@ export default function PagesIndexPage() {
   return (
     <section data-component="pages-index" className="py-24 sm:py-28">
       <Container className="max-w-3xl">
-        <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">{indexTitle()}</h1>
+        <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">{pagesIndexLabel()}</h1>
         {siteConfig.description && (
           <p className="mt-4 text-lg text-muted-foreground">{siteConfig.description}</p>
         )}
         {sections.length > 1 && (
-          <nav aria-label="Sections" className="mt-8 flex flex-wrap gap-x-6 gap-y-2">
+          <nav aria-label="Jump to section" className="mt-8 flex flex-wrap gap-x-6 gap-y-2">
             {sections.map((section) => (
               <a
                 key={section.anchor}
@@ -50,10 +44,10 @@ export default function PagesIndexPage() {
             <section
               key={section.anchor}
               id={section.anchor}
-              aria-labelledby={`${section.anchor}-title`}
+              aria-labelledby={sectionTitleId(section)}
               className="scroll-mt-24"
             >
-              <h2 id={`${section.anchor}-title`} className="text-2xl font-semibold tracking-tight">
+              <h2 id={sectionTitleId(section)} className="text-2xl font-semibold tracking-tight">
                 {section.title}
               </h2>
               <div className="mt-6">
@@ -62,8 +56,8 @@ export default function PagesIndexPage() {
             </section>
           ))}
           {others.length > 0 && (
-            <section aria-labelledby="unsectioned-pages-title">
-              <h2 id="unsectioned-pages-title" className="text-2xl font-semibold tracking-tight">
+            <section aria-labelledby="other-pages--title">
+              <h2 id="other-pages--title" className="text-2xl font-semibold tracking-tight">
                 Other pages
               </h2>
               <div className="mt-6">
