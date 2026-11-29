@@ -15,7 +15,8 @@ marketing site you can rebrand in minutes.
 
 - **Landing page** composed of ready-made sections: hero, logo cloud, features, how-it-works,
   testimonials, pricing, FAQ, and a final CTA.
-- **Pages**: Home, About, Pricing, Contact (with a form), and a Markdown-powered **Blog**.
+- **Pages**: Home, About, Pricing, Contact (with a form), a Markdown-powered **Blog**, and any
+  number of Markdown **pages** (`content/pages`).
 - **One config to rebrand everything** — `apps/web/lib/site.config.ts` holds all copy, navigation,
   pricing, testimonials, and footer. Edit it (by hand or via Ever Works AI generation) and the whole
   site updates.
@@ -58,7 +59,10 @@ pnpm --filter @ever-works/web start
 3. Add blog posts as Markdown files in **`apps/web/content/blog/`** (frontmatter: `title`,
    `description`, `date`, `author`). When there are posts, the home page shows the three newest
    under "Latest posts"; with none, the section is not shown.
-4. Wire the contact form in **`apps/web/components/contact-form.tsx`** to your email/endpoint.
+4. Add pages as Markdown files in **`apps/web/content/pages/`** (frontmatter: `title`,
+   `description`, optional numeric `order`). Each one is published at `/pages/<file name>`, listed in
+   the footer under "Pages" and, as far as there is room, in the header menu.
+5. Wire the contact form in **`apps/web/components/contact-form.tsx`** to your email/endpoint.
 
 ## Deploy
 

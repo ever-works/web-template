@@ -3,18 +3,37 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Menu, X } from 'lucide-react';
-import { siteConfig } from '@/lib/site.config';
+import { siteConfig, type NavItem } from '@/lib/site.config';
 import { liveLinks } from '@/lib/sections';
+import { MAX_HEADER_LINKS, withPageLinks } from '@/lib/nav';
 import { Container } from '@/components/ui/container';
 import { ButtonLink } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/theme-toggle';
 
-export function SiteHeader() {
+/**
+ * @param pages - links to the site's Markdown pages (`content/pages`), read
+ *   on the server by the layout. The inline nav shows as many as fit next to
+ *   `siteConfig.nav`; the mobile menu shows all of them.
+ */
+export function SiteHeader({ pages = [] }: { pages?: NavItem[] }) {
   const [open, setOpen] = useState(false);
-  const nav = liveLinks(siteConfig.nav);
+  const configNav = liveLinks(siteConfig.nav);
+  const nav = withPageLinks(configNav, pages, MAX_HEADER_LINKS);
+  const menu = withPageLinks(configNav, pages);
+  const pageHrefs = new Set(pages.map((page) => page.href));
+  // More than four inline links do not fit next to the logo and buttons on a
+  // tablet, so a longer nav moves inline only from the `lg` breakpoint.
+  const wide = nav.length > 4;
+  const linkClass = (href: string) =>
+    pageHrefs.has(href)
+      ? 'max-w-40 truncate text-sm text-muted-foreground transition-colors hover:text-foreground'
+      : 'text-sm text-muted-foreground transition-colors hover:text-foreground';
 
   return (
-    <header data-component="site-header" className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md">
+    <header
+      data-component="site-header"
+      className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-md"
+    >
       <Container className="flex h-16 items-center justify-between">
         <Link href="/" className="flex items-center gap-2 font-semibold">
           <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-foreground">
@@ -23,26 +42,39 @@ export function SiteHeader() {
           <span className="text-lg">{siteConfig.name}</span>
         </Link>
 
-        <nav className="hidden items-center gap-8 md:flex">
+        <nav
+          className={
+            wide ? 'hidden items-center gap-8 lg:flex' : 'hidden items-center gap-8 md:flex'
+          }
+        >
           {nav.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+              title={pageHrefs.has(item.href) ? item.label : undefined}
+              className={linkClass(item.href)}
             >
               {item.label}
             </Link>
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2 md:flex">
+        <div
+          className={
+            wide ? 'hidden items-center gap-2 lg:flex' : 'hidden items-center gap-2 md:flex'
+          }
+        >
           <ThemeToggle />
           <ButtonLink href={siteConfig.cta.href} size="sm">
             {siteConfig.cta.label}
           </ButtonLink>
         </div>
 
-        <div className="flex items-center gap-1 md:hidden">
+        <div
+          className={
+            wide ? 'flex items-center gap-1 lg:hidden' : 'flex items-center gap-1 md:hidden'
+          }
+        >
           <ThemeToggle />
           <button
             type="button"
@@ -56,9 +88,11 @@ export function SiteHeader() {
       </Container>
 
       {open && (
-        <div className="border-t border-border md:hidden">
+        <div
+          className={wide ? 'border-t border-border lg:hidden' : 'border-t border-border md:hidden'}
+        >
           <Container className="flex flex-col gap-1 py-4">
-            {nav.map((item) => (
+            {menu.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
