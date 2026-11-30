@@ -332,12 +332,21 @@ jobs:
                   #    used by the cluster after the run). Secret names may not
                   #    start with `GITHUB_`, hence the `REGISTRY_` prefix.
                   # 3. GITHUB_TOKEN: last resort.
-                  # On a site Ever Works deploys, it manages REGISTRY_SERVER,
+                  # On a site Ever Works deploys, it writes or deletes REGISTRY_SERVER,
                   # REGISTRY_USERNAME, REGISTRY_PASSWORD and REGISTRY_GHCR_READ_TOKEN
-                  # by the registry kind: a value set by hand is replaced or deleted
-                  # at the next deploy (set registry tokens in Ever Works instead).
+                  # by the registry kind, so a value set by hand does not last.
                   REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || secrets.REGISTRY_GHCR_READ_TOKEN || secrets.GITHUB_TOKEN }}
+                  # For the fine-grained check below: whether 2. was picked, and 3.
+                  READ_TOKEN_PICKED: ${{ !secrets.REGISTRY_PASSWORD && secrets.REGISTRY_GHCR_READ_TOKEN != '' }}
+                  JOB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
+                  # GHCR refuses fine-grained PATs (`github_pat_...`): a pull secret
+                  # holding one fails every pull, while the job token at least
+                  # serves this rollout. Skip it (the message names no value).
+                  if [[ "$READ_TOKEN_PICKED" == "true" && "$REGISTRY_PASSWORD" == github_pat_* ]]; then
+                      echo "::warning::REGISTRY_GHCR_READ_TOKEN is a fine-grained token, which GHCR does not accept: the image-pull secret gets the workflow's own token, which expires after this run. Use a classic token with read:packages."
+                      REGISTRY_PASSWORD="$JOB_TOKEN"
+                  fi
                   # --server-side is REQUIRED: a client-side apply stamps the whole
                   # object into the `kubectl.kubernetes.io/last-applied-configuration`
                   # annotation, a second copy of the credential in the object's

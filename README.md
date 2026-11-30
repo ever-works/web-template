@@ -142,20 +142,22 @@ The data repository is read at build time, so every build gets it:
 | `DATA_REPOSITORY_REQUIRED` | variable | `true`: an image build that cannot fetch the data repository fails instead of publishing the committed content. |
 | `SITE_URL` | variable | The public base URL rendered into the pages (production image only in `k8s-build.yml`). |
 
-`deploy_k8s.yaml` logs in to the image registry (`K8S_REGISTRY_KIND`: `github`, `dockerhub` or
-`generic`) and, unless the image is a public GHCR package, gives the cluster an image-pull secret,
-from these secrets:
+`deploy_k8s.yaml` pushes the image to the registry the `K8S_REGISTRY_KIND` secret names (`github`,
+the default, with the workflow's own token; `dockerhub` or `generic` with the secrets below) and,
+unless `K8S_REGISTRY_VISIBILITY` is `public` on GHCR, gives the cluster an image-pull secret made
+from these:
 
 | Name | Kind | |
 |---|---|---|
 | `REGISTRY_SERVER` | secret | The registry host (`generic` only). |
-| `REGISTRY_USERNAME` | secret | The login (on Docker Hub / `generic` also the image namespace); for GHCR the owner of the pull token (unset = the user who ran the workflow). |
-| `REGISTRY_PASSWORD` | secret | The registry password or token; for GHCR a classic `read:packages` token. |
-| `REGISTRY_GHCR_READ_TOKEN` | secret | A `read:packages` token for a private GHCR image, used for the pull secret when `REGISTRY_PASSWORD` is unset. Without either, the pull secret holds the workflow's own token, which expires after the run. |
+| `REGISTRY_USERNAME` | secret | The login (on Docker Hub / `generic` also the image namespace); for GHCR the owner of a classic token in `REGISTRY_PASSWORD` (unset = the account that ran the workflow). |
+| `REGISTRY_PASSWORD` | secret | The registry password or token; for GHCR a classic token with `read:packages`. |
+| `REGISTRY_GHCR_READ_TOKEN` | secret | A GHCR token with `read:packages`, for the pull secret when `REGISTRY_PASSWORD` is unset. GHCR refuses fine-grained tokens (`github_pat_...`), so the workflow skips one with a warning. Without a usable token the pull secret holds the workflow's own token, which expires after the run. |
 
 On a site Ever Works deploys to Kubernetes, Ever Works writes or deletes these four by the registry
-kind at every deploy, so a value set by hand in the repository does not last: set registry tokens in
-Ever Works (GitHub plugin settings) instead.
+kind at each deploy (it leaves them as they are when it cannot tell the registry), so a value set by
+hand does not last: set GHCR pull tokens in its GitHub plugin settings, Docker Hub / `generic`
+credentials in its Kubernetes plugin.
 
 Image builds also pass the data repository's current commit (`DATA_REPOSITORY_REF`, from
 `.github/scripts/data-repository-ref.sh`), so a new data commit rebuilds the pages even when the
