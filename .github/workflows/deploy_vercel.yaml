@@ -148,7 +148,17 @@ jobs:
           echo "Tracked npm configuration restored to its committed state."
 
       - name: Install Vercel CLI
-        run: pnpm add --global vercel@latest
+        # No step passes the token on a command line (`--token`, a curl `-H`): an argument is
+        # readable by every process on a shared runner (/proc/<pid>/cmdline). The CLI reads
+        # VERCEL_TOKEN from the job environment (vercel >= 50.42.0); curl reads its
+        # Authorization header from stdin (`-H @-`). Without the variable the CLI would fall
+        # back to a login stored on the runner, so an empty one stops the deploy here.
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::error::VERCEL_TOKEN is empty: set the VERCEL_TOKEN repository or organization secret"
+            exit 1
+          fi
+          pnpm add --global vercel@latest
 
       - name: Sync Vercel project settings for remote build
         env:
@@ -166,8 +176,8 @@ jobs:
 
           # patch_project LABEL: PATCH the settings; prints the status, fails on non-2xx.
           patch_project() {
-            RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH "https://api.vercel.com/v9/projects/${PROJECT}${SCOPE_QUERY}" \
-              -H "Authorization: Bearer $VERCEL_TOKEN" \
+            RESPONSE=$(printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" | curl -s -w "\n%{http_code}" -X PATCH "https://api.vercel.com/v9/projects/${PROJECT}${SCOPE_QUERY}" \
+              -H @- \
               -H "Content-Type: application/json" \
               -d "$SETTINGS")
             HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
@@ -185,8 +195,8 @@ jobs:
               buildCommand: "cd ../.. && pnpm run build:web",
               outputDirectory: null
             }')
-            CREATE_RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "https://api.vercel.com/v9/projects${SCOPE_QUERY}" \
-              -H "Authorization: Bearer $VERCEL_TOKEN" \
+            CREATE_RESPONSE=$(printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" | curl -s -w "\n%{http_code}" -X POST "https://api.vercel.com/v9/projects${SCOPE_QUERY}" \
+              -H @- \
               -H "Content-Type: application/json" \
               -d "$CREATE")
             CREATE_HTTP_CODE=$(echo "$CREATE_RESPONSE" | tail -n1)
@@ -212,7 +222,7 @@ jobs:
         run: |
           SCOPE_FLAG=""
           [ -n "$VERCEL_TEAM_SCOPE" ] && SCOPE_FLAG="--scope $VERCEL_TEAM_SCOPE"
-          vercel link --yes $SCOPE_FLAG --project "$PROJECT" --token="$VERCEL_TOKEN"
+          vercel link --yes $SCOPE_FLAG --project "$PROJECT"
 
       # No continue-on-error in the three env steps: a project left with a stale
       # or missing value would build the site without its content or credential,
@@ -231,8 +241,8 @@ jobs:
           # is really gone afterwards (nothing to remove on a first deploy), never when
           # it is still there: a stale value would stay live.
           remove_env() {
-            vercel env rm "$1" "$VERCEL_ENVIRONMENT" --yes $SCOPE_FLAG --token "$VERCEL_TOKEN" && return 0
-            if ! LISTED=$(vercel env ls "$VERCEL_ENVIRONMENT" $SCOPE_FLAG --token "$VERCEL_TOKEN"); then
+            vercel env rm "$1" "$VERCEL_ENVIRONMENT" --yes $SCOPE_FLAG && return 0
+            if ! LISTED=$(vercel env ls "$VERCEL_ENVIRONMENT" $SCOPE_FLAG); then
               echo "::error::could not check whether $1 is still set (vercel env ls failed)"
               return 1
             fi
@@ -245,7 +255,7 @@ jobs:
           # would leave the project without the variable.
           add_env() {
             for ATTEMPT in 1 2 3; do
-              printf '%s' "$2" | vercel env add "$1" "$VERCEL_ENVIRONMENT" $SCOPE_FLAG --token "$VERCEL_TOKEN" && return 0
+              printf '%s' "$2" | vercel env add "$1" "$VERCEL_ENVIRONMENT" $SCOPE_FLAG && return 0
               sleep $((ATTEMPT * 5))
             done
             echo "::error::$1 could not be written to the $VERCEL_ENVIRONMENT environment"
@@ -288,7 +298,7 @@ jobs:
         run: |
           SCOPE_FLAG=""
           [ -n "$VERCEL_TEAM_SCOPE" ] && SCOPE_FLAG="--scope $VERCEL_TEAM_SCOPE"
-          vercel pull --yes $SCOPE_FLAG --environment="$VERCEL_ENVIRONMENT" --token="$VERCEL_TOKEN"
+          vercel pull --yes $SCOPE_FLAG --environment="$VERCEL_ENVIRONMENT"
 
       - name: Deploy with remote Vercel build
         id: deploy_remote
@@ -300,7 +310,7 @@ jobs:
           [ -n "$VERCEL_TEAM_SCOPE" ] && SCOPE_FLAG="--scope $VERCEL_TEAM_SCOPE"
           PROD_FLAG=""
           [ "$VERCEL_ENVIRONMENT" = "production" ] && PROD_FLAG="--prod"
-          vercel deploy --archive=tgz $SCOPE_FLAG $PROD_FLAG --token="$VERCEL_TOKEN"
+          vercel deploy --archive=tgz $SCOPE_FLAG $PROD_FLAG
 
       # Fallback: build on this runner (with the project's pulled environment, the
       # same variables as above) and upload the result.
@@ -311,7 +321,7 @@ jobs:
         run: |
           SCOPE_FLAG=""
           [ -n "$VERCEL_TEAM_SCOPE" ] && SCOPE_FLAG="--scope $VERCEL_TEAM_SCOPE"
-          vercel pull --yes $SCOPE_FLAG --environment="$VERCEL_ENVIRONMENT" --token="$VERCEL_TOKEN"
+          vercel pull --yes $SCOPE_FLAG --environment="$VERCEL_ENVIRONMENT"
           cat .vercel/project.json
 
       - name: Build project artifacts
@@ -327,7 +337,7 @@ jobs:
           [ -n "$VERCEL_TEAM_SCOPE" ] && SCOPE_FLAG="--scope $VERCEL_TEAM_SCOPE"
           PROD_FLAG=""
           [ "$VERCEL_ENVIRONMENT" = "production" ] && PROD_FLAG="--prod"
-          vercel build $SCOPE_FLAG $PROD_FLAG --token="$VERCEL_TOKEN"
+          vercel build $SCOPE_FLAG $PROD_FLAG
 
       - name: Verify prebuilt output
         if: steps.deploy_remote.outcome == 'failure'
@@ -357,7 +367,7 @@ jobs:
           [ -n "$VERCEL_TEAM_SCOPE" ] && SCOPE_FLAG="--scope $VERCEL_TEAM_SCOPE"
           PROD_FLAG=""
           [ "$VERCEL_ENVIRONMENT" = "production" ] && PROD_FLAG="--prod"
-          vercel deploy --prebuilt --archive=tgz $SCOPE_FLAG $PROD_FLAG --token="$VERCEL_TOKEN"
+          vercel deploy --prebuilt --archive=tgz $SCOPE_FLAG $PROD_FLAG
 
       - name: Deployment summary
         if: success()
