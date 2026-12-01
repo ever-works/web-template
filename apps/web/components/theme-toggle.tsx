@@ -1,19 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 
 export function ThemeToggle() {
-  const [dark, setDark] = useState(false);
-
-  useEffect(() => {
-    setDark(document.documentElement.classList.contains('dark'));
-  }, []);
-
   function toggle() {
-    const next = !dark;
-    setDark(next);
     const root = document.documentElement;
+    const next = !root.classList.contains('dark');
     root.classList.toggle('dark', next);
     root.classList.toggle('light', !next);
     try {
@@ -23,6 +15,9 @@ export function ThemeToggle() {
     }
   }
 
+  // Both icons are rendered. CSS shows the right one from the <html> class
+  // (`dark:` variant, see globals.css), so the icon is correct from the first
+  // paint and no client state is needed.
   return (
     <button
       type="button"
@@ -30,7 +25,8 @@ export function ThemeToggle() {
       aria-label="Toggle theme"
       className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
-      {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+      <Moon className="block h-5 w-5 dark:hidden" />
+      <Sun className="hidden h-5 w-5 dark:block" />
     </button>
   );
 }
