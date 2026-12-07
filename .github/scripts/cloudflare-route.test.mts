@@ -1,10 +1,12 @@
 // Tests for cloudflare-route.mts: `node --test .github/scripts/cloudflare-route.test.mts` (root: `pnpm test:scripts`).
 // The same cases as the minimal template's vitest suite, on node:test so the template needs no test dependency.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   ROUTE_RECORD_CONTENT,
   ROUTE_RECORD_MARKER,
@@ -16,6 +18,7 @@ import {
   hasRouteRecord,
   hasWorkerRoute,
   isCustomDomainLimitError,
+  isMainModule,
   main,
   withRoute,
   zoneCandidates,
@@ -535,5 +538,44 @@ describe('main', () => {
 
   it('rejects unknown commands', async () => {
     await assert.rejects(main(['deploy'], env), /unknown command/);
+  });
+});
+
+// Not in the minimal template's suite: the command line itself, started the way the workflow starts it.
+describe('command line', () => {
+  const script = fileURLToPath(new URL('./cloudflare-route.mts', import.meta.url));
+  const logs = mkdtempSync(join(tmpdir(), 'cf-route-cli-'));
+  writeFileSync(join(logs, 'limit.log'), LIMIT_LOG);
+  writeFileSync(join(logs, 'other.log'), 'Authentication error [code: 10000]');
+  // No Cloudflare variables: none of these commands may reach the API.
+  const run = (path: string, ...args: string[]) =>
+    spawnSync(process.execPath, [path, ...args], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '' }
+    });
+
+  for (const how of ['directly', 'through a symlinked or junctioned folder']) {
+    it(`answers with the exit code of main() when started ${how}`, () => {
+      let path = script;
+      if (how !== 'directly') {
+        const link = join(mkdtempSync(join(tmpdir(), 'cf-route-link-')), 'scripts');
+        symlinkSync(dirname(script), link, 'junction');
+        path = join(link, 'cloudflare-route.mts');
+      }
+      assert.equal(run(path, 'is-limit-error', join(logs, 'limit.log')).status, 0);
+      assert.equal(run(path, 'is-limit-error', join(logs, 'other.log')).status, 1);
+      const unknown = run(path, 'no-such-command');
+      assert.equal(unknown.status, 2);
+      assert.match(
+        unknown.stderr,
+        /::error title=Cloudflare route fallback::unknown command "no-such-command"/
+      );
+    });
+  }
+
+  it('isMainModule is false without argv[1], for a missing path and for another file', () => {
+    assert.equal(isMainModule(undefined, import.meta.url), false);
+    assert.equal(isMainModule(join(logs, 'missing.mts'), import.meta.url), false);
+    assert.equal(isMainModule(script, import.meta.url), false);
   });
 });

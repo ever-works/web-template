@@ -121,7 +121,9 @@ host (`VERCEL_URL`). To pin another host, set `SITE_URL` in the Vercel project.
 Every route is rendered at build time, so the site also builds as plain files for a static host:
 `STATIC_EXPORT=true pnpm build:web` writes them to `apps/web/out/` (`output: 'export'`). That is how
 `deploy_cloudflare.yaml` publishes it on Cloudflare Workers Static Assets; see
-[docs/cloudflare-deploy.md](./docs/cloudflare-deploy.md).
+[docs/cloudflare-deploy.md](./docs/cloudflare-deploy.md). Its helper scripts in `.github/scripts` and their tests
+(`pnpm test:scripts`) are TypeScript that Node runs as is, which needs Node 22.18 or newer (`.nvmrc` pins the
+version the workflows use).
 
 ### Workflows
 

@@ -15,7 +15,9 @@ name: Cloudflare deployment
 #                                the Ever Works site git-token broker (both or neither)
 #   vars.DATA_REPOSITORY_REQUIRED  `true`: a build that cannot fetch the data repository fails instead of
 #                                publishing the committed content.
-# Only the build step gets the read token; only the deploy step gets the Cloudflare token.
+# Only the build step gets the read token; only the deploy step gets the Cloudflare token. Both run in one job,
+# so this keeps each token out of the other step's processes, not out of reach of code that ran earlier in the job:
+# the build runs this repository's own code, which is trusted as much as this workflow.
 #
 # Cloudflare allows 100 Workers Custom Domains per zone. When a deploy fails on that limit (API error 100122), the
 # workflow attaches the hostname as a Workers route `<host>/*` instead (1,000 routes per zone): it creates a proxied
@@ -29,8 +31,8 @@ name: Cloudflare deployment
 #
 # Dispatched by the Ever Works platform's `cloudflare` deploy provider (`getWorkflowFilenames()` →
 # `deploy_cloudflare.yaml`), which first pushes these repository secrets:
-#   CLOUDFLARE_TOKEN        scoped API token (Workers Scripts edit + Workers Routes/DNS edit on the zone);
-#                           DEPLOY_TOKEN is read when it is missing
+#   CLOUDFLARE_TOKEN        scoped API token (account: Workers Scripts edit; zone: Workers Routes edit, DNS edit,
+#                           Zone read); DEPLOY_TOKEN is read when it is missing
 #   CLOUDFLARE_ACCOUNT_ID   Cloudflare account id
 #   CLOUDFLARE_WORKER_NAME  Worker script name, e.g. `ew-crm`
 #   CLOUDFLARE_HOSTNAME     public hostname, e.g. `crm.ever.works`; also the site's SITE_URL (https://<hostname>)
@@ -39,7 +41,7 @@ name: Cloudflare deployment
 # self-hosted pool; set the `CLOUDFLARE_DEPLOY_RUNNER` variable to override.
 #
 # No secret is ever a command-line argument: wrangler and the route script read the token from the step's
-# environment, and the build reads the data repository token from its own.
+# environment, the build reads the data repository token from its own, and curl reads the site URL from stdin.
 #
 # Inputs: `environment` (only `production`: a site has one Worker, so another environment would replace the live
 # site); `commit_sha` deploys that commit (a full commit id of this repository; Ever Works sends one of the dispatched
@@ -80,8 +82,10 @@ on:
 permissions:
   contents: read
 
+# One group for the repository, not per branch: every run deploys the same production Worker, whether Ever Works
+# dispatched it (on any branch) or deploy_prod.yaml called it for a push to `main`. The newest run wins.
 concurrency:
-  group: cloudflare-${{ github.ref }}
+  group: cloudflare-production
   cancel-in-progress: true
 
 env:
@@ -253,6 +257,12 @@ jobs:
             exit 1
           fi
           [ -f out/404.html ] || echo "::warning::the build produced no out/404.html; missing pages get Cloudflare's empty 404"
+          # The postbuild step (scripts/prune-not-found.cjs) removes every page that rendered the 404 page at build
+          # time; one left behind would be served with status 200. _not-found is always one of them.
+          if [ -e out/_not-found.html ] || find out -name '*__no-entries*' -print -quit | grep -q .; then
+            echo "::error::out/ still holds pages that render the 404 page (scripts/prune-not-found.cjs did not remove them); refusing to publish them with status 200"
+            exit 1
+          fi
           # The data checkout stays in apps/web/.content; nothing of it, and no git folder, may be published.
           if find out \( -name .git -o -name .content -o -name '.content.tmp-*' \) -print -quit | grep -q .; then
             echo "::error::out/ holds a .git or .content folder; refusing to publish it"
@@ -263,12 +273,14 @@ jobs:
           if [ "$files" -gt 20000 ]; then
             echo "::warning::$files files is above the 20,000-file asset limit of some Workers plans"
           fi
-          # Long-lived caching for content-hashed build assets; HTML stays revalidated. A site's own
-          # public/_headers wins.
+          # Long-lived caching for content-hashed build assets; HTML stays revalidated; /api/health has no file
+          # extension, so it needs its content type. A site's own public/_headers wins.
           if [ ! -f out/_headers ]; then
             printf '%s\n' \
               '/_next/static/*' \
               '  Cache-Control: public, max-age=31536000, immutable' \
+              '/api/health' \
+              '  Content-Type: application/json' \
               '/*' \
               '  X-Content-Type-Options: nosniff' \
               '  Referrer-Policy: strict-origin-when-cross-origin' > out/_headers
@@ -320,7 +332,8 @@ jobs:
       - name: Check the live site
         run: |
           for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$CLOUDFLARE_HOSTNAME/" || true)
+            # The URL goes to curl on stdin (the hostname is a repository secret; the check step validated it).
+            code=$(printf 'url = "https://%s/"\n' "$CLOUDFLARE_HOSTNAME" | curl -s -o /dev/null -w '%{http_code}' --config - || true)
             if [ "$code" = "200" ]; then echo "https://$CLOUDFLARE_HOSTNAME/ answers 200"; exit 0; fi
             echo "attempt $i: HTTP $code (a new custom domain or route needs a minute for DNS + certificate)"
             sleep 15

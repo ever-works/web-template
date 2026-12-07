@@ -8,8 +8,9 @@
  * creates one (`AAAA 100::`, the placeholder address Cloudflare documents for hostnames served only by a Worker) and
  * writes the route into the wrangler config. Spec: `docs/cloudflare-deploy.md`.
  *
- * Ported unchanged (logic, marker and messages) from ever-works/directory-web-minimal-template
- * `apps/web/scripts/cloudflare-route.ts`, so a hostname either template moved to a route is recognised by both.
+ * Ported from ever-works/directory-web-minimal-template `apps/web/scripts/cloudflare-route.ts` with the same logic,
+ * marker and messages, so a hostname either template moved to a route is recognised by both. One change: the CLI
+ * runs when started through a symlinked or junctioned path too (see the end of this file).
  * Plain TypeScript that Node runs as is (type stripping, Node >= 22.18; the workflow uses `.nvmrc`), so the deploy
  * needs no extra dependency. Tests: `cloudflare-route.test.mts` (`pnpm test:scripts`).
  *
@@ -19,7 +20,7 @@
  * - `ensure --config <wrangler.json>`: create the proxied DNS record if needed, then write the route into the config.
  *
  * Environment variables:
- * - CLOUDFLARE_API_TOKEN: API token (Workers Scripts edit, Workers Routes edit and DNS edit on the zone)
+ * - CLOUDFLARE_API_TOKEN: API token (account: Workers Scripts edit; zone: Workers Routes edit, DNS edit, Zone read)
  * - CLOUDFLARE_ACCOUNT_ID: account that owns the zone (narrows the zone lookup)
  * - CLOUDFLARE_HOSTNAME: public hostname, e.g. `crm.ever.works`
  * - CLOUDFLARE_WORKER_NAME: Worker name, written into the DNS record comment
@@ -27,7 +28,7 @@
  * - CLOUDFLARE_ROUTE_ADOPT_EXISTING: `true` reuses a proxied record this script did not create (default: stop)
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 /** Placeholder address for a hostname that only a Worker route serves. */
@@ -371,7 +372,21 @@ export async function main(
   throw new Error(`unknown command "${command ?? ''}" (is-limit-error, has-route, ensure)`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/**
+ * True when Node started this file (not when a test imports it). Node resolves the main module through symlinks and
+ * junctions while argv[1] keeps the path as typed, so the comparison uses the real path: with the typed one, a runner
+ * whose workspace sits behind a link would skip main() and exit 0 for every command.
+ */
+export function isMainModule(argv1: string | undefined, moduleUrl: string): boolean {
+  if (!argv1) return false;
+  try {
+    return moduleUrl === pathToFileURL(realpathSync(argv1)).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule(process.argv[1], import.meta.url)) {
   // exitCode, not process.exit(): exiting while fetch sockets close trips a libuv assertion on Windows.
   main(process.argv.slice(2)).then(
     (code) => {

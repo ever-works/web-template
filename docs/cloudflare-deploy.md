@@ -47,7 +47,10 @@ What the export needs, and changes in no other build (Vercel, the image, `next s
 - `next start` answers a route that rendered the 404 page at build time with status 404; a static file would answer 200. The `postbuild` script `scripts/prune-not-found.cjs` therefore removes from `out/` every route whose
   prerender recorded status 404 (`.next/server/app/<route>.meta`): the `/pages` index of a site without page
   sections, the placeholder, `/_not-found`. The Worker then serves `out/404.html` with status 404 for them, as for
-  any missing path. It only removes `<route>.html`, `<route>.txt` and `<route>/__next.*`, never a child route.
+  any missing path. It only removes `<route>.html`, `<route>.txt` and `<route>/__next.*`, never a child route. It
+  never fails a build itself (`.meta` is Next's internal format); the deploy workflow refuses an `out/` that still
+  holds `_not-found.html` or a placeholder page, so a change in that format stops the deploy instead of serving
+  those pages with status 200.
 
 `out/` (no data repository) holds `index.html`, `about.html`, `pricing.html`, `contact.html`, `blog.html`,
 `blog/<slug>.html`, `404.html`, `robots.txt`, `sitemap.xml`, `icon.svg`, `api/health`, one `.txt` RSC payload per
@@ -70,8 +73,10 @@ JS/CSS) and whatever `public/` holds.
    repository is set but could not be fetched (no completion marker in `.content/.git`), the step warns and
    publishes the committed content, or fails when `vars.DATA_REPOSITORY_REQUIRED` is `true` (as the image build).
 5. **Write Cloudflare config** in `apps/web`: `out/index.html` must exist; `out/` must hold no `.git` or
-   `.content` folder; a warning above 20,000 files; `out/_headers` (unless the site ships one in `public/`) with
-   `Cache-Control: public, max-age=31536000, immutable` for `/_next/static/*` and `nosniff` +
+   `.content` folder and no page the 404 pruning should have removed (`_not-found.html`, `__no-entries`); a
+   warning above 20,000 files; `out/_headers` (unless the site ships one in `public/`) with
+   `Cache-Control: public, max-age=31536000, immutable` for `/_next/static/*`, `Content-Type: application/json`
+   for `/api/health` (a file without an extension gets no content type) and `nosniff` +
    `strict-origin-when-cross-origin` for everything; then `wrangler.deploy.json`:
 
    ```json
@@ -90,10 +95,12 @@ JS/CSS) and whatever `public/` holds.
    ```
 
    `auto-trailing-slash` serves `/about` from `about.html` (the export's `trailingSlash: false` layout);
-   `404-page` serves `404.html` with status 404 for every missing path.
+   `404-page` serves `404.html` with status 404 for every missing path. One difference from `next start`: `/404`
+   itself is a file of the export, so it answers 200 with the 404 page (`next start` answers 404).
 
 6. **Deploy** with `npx --yes wrangler@4 deploy --config wrangler.deploy.json`, with the custom-domain / route
-   logic below.
+   logic below. Runs share one concurrency group (`cloudflare-production`), whatever branch they were dispatched
+   on or called from: they all deploy the same Worker, and the newest run wins.
 7. **Check the live site**: `https://<hostname>/` should answer 200 within three minutes (a warning otherwise; the
    platform keeps polling).
 8. **Remove the data checkout** (`apps/web/.content`), always, so a self-hosted runner keeps no data repository
@@ -125,8 +132,16 @@ bare repository name the classic template reads) is not used.
 
 No secret is a command-line argument (readable by every process on a shared runner): wrangler and the route script
 read `CLOUDFLARE_API_TOKEN` from the deploy step's environment, the build reads `GH_TOKEN` and the broker pair from
-its own. Only the build step gets the data-repository token (the build runs site code); only the deploy step gets
-the Cloudflare token. The account id, Worker name and hostname are identifiers, given to the whole job.
+its own, and the live-site check gives curl the URL on stdin. Only the build step gets the data-repository token
+(the build runs site code); only the deploy step gets the Cloudflare token. Both steps run in one job, so this keeps
+each token out of the other step's processes, not out of reach of code that ran earlier in the job: the build runs
+this repository's own code, trusted as much as the workflow. The account id, Worker name and hostname are
+identifiers, given to the whole job.
+
+`commit_sha` is checked for its form only, as in `deploy_vercel.yaml` and `deploy_k8s.yaml`: GitHub lets only
+users with write access dispatch the workflow, and they can run any workflow code with these secrets from a branch
+anyway. Tying it to the dispatched branch's history would also refuse a rollback to a commit that a force-push
+removed from the branch.
 
 ## How a hostname is attached
 
