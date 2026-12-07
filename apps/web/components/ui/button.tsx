@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { isScriptLink } from '@/lib/links';
 import { cn } from '@/lib/utils';
 
 type Variant = 'primary' | 'secondary' | 'ghost';
@@ -29,6 +30,11 @@ export interface ButtonLinkProps {
 const base =
   'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50';
 
+/**
+ * A link styled as a button. A `javascript:`, `vbscript:` or `data:` address
+ * (`isScriptLink`) renders nothing: these come from the site's copy, which
+ * the site's own code may not have written.
+ */
 export function ButtonLink({
   href,
   children,
@@ -36,6 +42,7 @@ export function ButtonLink({
   size = 'md',
   className
 }: ButtonLinkProps) {
+  if (isScriptLink(href)) return null;
   const isExternal = href.startsWith('http');
   const classes = cn(base, variants[variant], sizes[size], className);
   if (isExternal) {

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { parse as parseYaml } from 'yaml';
+import { isScriptLink } from './links';
 import type { SiteConfig } from './site.config';
 
 /**
@@ -19,6 +20,10 @@ import type { SiteConfig } from './site.config';
  * checkout is missing, or when what it holds cannot be read, and says why in
  * the build log. Server-side only (it reads the file system); it imports
  * nothing through the `@/` alias so `next.config.ts` can load it too.
+ *
+ * A link in the copy may not be `javascript:`, `vbscript:` or `data:`
+ * (`isScriptLink`, `lib/links.ts`), as on web-minimal-template: React
+ * blocks only `javascript:` links.
  */
 
 /**
@@ -271,7 +276,13 @@ function record<T extends object>(fields: { [K in keyof T]-?: Shape<T[K]> }): Sh
   };
 }
 
-const link = record<{ label: string; href: string }>({ label: text, href: text });
+/** A link's address in the copy: anything but a `javascript:`, `vbscript:` or `data:` URL. */
+const href: Shape<string> = (value, at) => {
+  const url = text(value, at);
+  return isScriptLink(url) ? fail(at, 'a link that is not javascript:, vbscript: or data:') : url;
+};
+
+const link = record<{ label: string; href: string }>({ label: text, href });
 
 type Copy = Omit<SiteConfig, 'url'>;
 

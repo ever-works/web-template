@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { markdownUrl } from '@/lib/links';
 import {
   getAllPages,
   getPage,
@@ -57,7 +58,9 @@ export default async function SitePage({ params }: { params: Promise<{ slug: str
   );
   const body = (
     <div className="prose mt-10 max-w-none">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{page.content}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={markdownUrl}>
+        {page.content}
+      </ReactMarkdown>
     </div>
   );
 
