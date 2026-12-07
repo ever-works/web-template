@@ -20,7 +20,14 @@ const eslintConfig = defineConfig([
     languageOptions: { sourceType: 'commonjs' },
     rules: { '@typescript-eslint/no-require-imports': 'off' }
   },
-  globalIgnores(['.next/**', 'out/**', 'node_modules/**', '.content/**', '.content.tmp-*/**', 'next-env.d.ts'])
+  globalIgnores([
+    '.next/**',
+    'out/**',
+    'node_modules/**',
+    '.content/**',
+    '.content.tmp-*/**',
+    'next-env.d.ts'
+  ])
 ]);
 
 export default eslintConfig;
