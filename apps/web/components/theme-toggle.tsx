@@ -1,18 +1,30 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Moon, Sun } from 'lucide-react';
 
-export function ThemeToggle() {
-  const [dark, setDark] = useState(false);
+// The theme lives on <html>: the inline script in `app/layout.tsx` sets it
+// before paint, and `toggle` below changes it. Reading it as an external
+// store keeps the icon in step with that class without a state copy.
+function subscribe(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  return () => observer.disconnect();
+}
 
-  useEffect(() => {
-    setDark(document.documentElement.classList.contains('dark'));
-  }, []);
+function isDark() {
+  return document.documentElement.classList.contains('dark');
+}
+
+function isDarkOnServer() {
+  return false;
+}
+
+export function ThemeToggle() {
+  const dark = useSyncExternalStore(subscribe, isDark, isDarkOnServer);
 
   function toggle() {
-    const next = !dark;
-    setDark(next);
+    const next = !isDark();
     const root = document.documentElement;
     root.classList.toggle('dark', next);
     root.classList.toggle('light', !next);
