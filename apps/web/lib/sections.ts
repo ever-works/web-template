@@ -1,4 +1,5 @@
 import { siteConfig } from '@/lib/site';
+import { isScriptLink } from '@/lib/links';
 
 /**
  * Home sections are optional: each one renders only when its list in
@@ -6,6 +7,7 @@ import { siteConfig } from '@/lib/site';
  * plans or FAQs shows no empty heading for them. Links to a hidden section
  * (or to `/pricing` when it has nothing to show) are dropped from the
  * header, the footer and the hero, so no link leads to a missing anchor.
+ * So are `javascript:`, `vbscript:` and `data:` links (`isScriptLink`).
  */
 
 /** True when `/pricing` has something to show: plans or FAQs. */
@@ -22,13 +24,14 @@ const SECTION_LINKS: Record<string, () => boolean> = {
   '/#faq': () => Boolean(siteConfig.faq?.items?.length)
 };
 
-/** False only for a link to an optional section that is not shown. */
+/** False for a link to an optional section that is not shown, and for a script link. */
 export function isLiveHref(href: string): boolean {
+  if (isScriptLink(href)) return false;
   const key = href.startsWith('#') ? `/${href}` : href;
   return SECTION_LINKS[key]?.() ?? true;
 }
 
-/** `links` without the ones that point at a hidden section. */
+/** `links` without the ones that point at a hidden section or are script links. */
 export function liveLinks<T extends { href: string }>(links: readonly T[]): T[] {
   return links.filter((link) => isLiveHref(link.href));
 }
