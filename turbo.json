@@ -3,10 +3,11 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": [".next/**", "!.next/cache/**"],
+      "outputs": [".next/**", "!.next/cache/**", "out/**"],
       "env": [
         "NODE_ENV",
         "STANDALONE_BUILD",
+        "STATIC_EXPORT",
         "NEXT_PUBLIC_*",
         "SITE_URL",
         "VERCEL_ENV",

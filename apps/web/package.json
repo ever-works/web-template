@@ -22,10 +22,11 @@
     "dev": "next dev",
     "prebuild": "node scripts/clone.cjs || exit 0",
     "build": "next build",
+    "postbuild": "node scripts/prune-not-found.cjs",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "clean": "rm -rf .next node_modules .turbo .content"
+    "clean": "rm -rf .next out node_modules .turbo .content"
   },
   "dependencies": {
     "@next/env": "^16.4.6",

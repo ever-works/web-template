@@ -1,0 +1,19 @@
+{
+  // Type check for the TypeScript deploy helpers in this folder, which Node runs as is (type stripping):
+  //   pnpm --filter @ever-works/web exec tsc -p ../../.github/scripts
+  // (`pnpm typecheck:scripts` at the root). @types/node comes from apps/web.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "typeRoots": ["../../apps/web/node_modules/@types"]
+  },
+  "include": ["*.mts"]
+}

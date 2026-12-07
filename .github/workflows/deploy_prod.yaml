@@ -1,8 +1,9 @@
 name: Production deployment
 # A push to `main` deploys the site with the provider named by the repository
-# variable DEPLOY_PROVIDER (Ever Works sets it): `vercel` or `k8s`. Any other
-# value (or none) deploys nothing from here; a platform-managed deploy builds
-# its image with k8s-build.yml and is applied by the platform itself.
+# variable DEPLOY_PROVIDER (Ever Works sets it): `vercel`, `k8s` or
+# `cloudflare`. Any other value (or none) deploys nothing from here; a
+# platform-managed deploy builds its image with k8s-build.yml and is applied by
+# the platform itself.
 on:
     push:
         branches:
@@ -34,6 +35,16 @@ jobs:
     K8s:
         if: ${{ vars.DEPLOY_PROVIDER == 'k8s' }}
         uses: ./.github/workflows/deploy_k8s.yaml
+        secrets: inherit
+        with:
+            environment: production
+
+    # Cloudflare Workers: static export -> Workers Static Assets. Ever Works
+    # dispatches deploy_cloudflare.yaml itself for its own deploys; this job
+    # redeploys a push to `main` (a code change) like the two above.
+    Cloudflare:
+        if: ${{ vars.DEPLOY_PROVIDER == 'cloudflare' }}
+        uses: ./.github/workflows/deploy_cloudflare.yaml
         secrets: inherit
         with:
             environment: production

@@ -15,6 +15,8 @@
     "build:web": "turbo run build --filter=@ever-works/web",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
+    "test:scripts": "node --test .github/scripts/cloudflare-route.test.mts apps/web/scripts/prune-not-found.test.cjs",
+    "typecheck:scripts": "pnpm --filter @ever-works/web exec tsc -p ../../.github/scripts",
     "clean": "turbo run clean",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,md,mdx,json,css}\""
   },

@@ -118,6 +118,13 @@ template's placeholder, uses the Vercel host instead: a production deployment us
 production host (`VERCEL_PROJECT_PRODUCTION_URL`, its shortest custom domain), a preview its own
 host (`VERCEL_URL`). To pin another host, set `SITE_URL` in the Vercel project.
 
+Every route is rendered at build time, so the site also builds as plain files for a static host:
+`STATIC_EXPORT=true pnpm build:web` writes them to `apps/web/out/` (`output: 'export'`). That is how
+`deploy_cloudflare.yaml` publishes it on Cloudflare Workers Static Assets; see
+[docs/cloudflare-deploy.md](./docs/cloudflare-deploy.md). Its helper scripts in `.github/scripts` and their tests
+(`pnpm test:scripts`) are TypeScript that Node runs as is, which needs Node 22.18 or newer (`.nvmrc` pins the
+version the workflows use).
+
 ### Workflows
 
 Ever Works copies `.github/` into every site repository generated from this template. Its deploys
@@ -127,8 +134,9 @@ variables and secrets below:
 | Workflow | Runs on | Does |
 |---|---|---|
 | `k8s-build.yml` | push to `develop` / `stage` / `main` / `master`, manual | Builds the image and pushes `ghcr.io/<owner>/<repo>:<dev\|stage\|prod>` and `:sha-<commit>` (for a Kubernetes deploy that runs that image). For a platform-managed site, Ever Works runs this file with its own builder. |
-| `deploy_prod.yaml` | push to `main` | Calls `deploy_vercel.yaml` or `deploy_k8s.yaml`, by the `DEPLOY_PROVIDER` variable (`vercel` / `k8s`). |
+| `deploy_prod.yaml` | push to `main` | Calls `deploy_vercel.yaml`, `deploy_k8s.yaml` or `deploy_cloudflare.yaml`, by the `DEPLOY_PROVIDER` variable (`vercel` / `k8s` / `cloudflare`). |
 | `deploy_vercel.yaml` | dispatch, call | Creates or updates the Vercel project named like the repository, writes its build environment, deploys (remote build, local build as fallback). |
+| `deploy_cloudflare.yaml` | dispatch, call | Builds the static export (`STATIC_EXPORT=true`, `SITE_URL=https://<CLOUDFLARE_HOSTNAME>`) and publishes it with `wrangler deploy` as the Worker `CLOUDFLARE_WORKER_NAME` on `CLOUDFLARE_HOSTNAME` (a Workers Custom Domain, or a Workers route past the zone's 100 custom domains); production only. Reads `CLOUDFLARE_TOKEN` (else `DEPLOY_TOKEN`) and `CLOUDFLARE_ACCOUNT_ID`; runs on `vars.CLOUDFLARE_DEPLOY_RUNNER` (default `ubuntu-latest`). See [docs/cloudflare-deploy.md](./docs/cloudflare-deploy.md). |
 | `deploy_k8s.yaml` | dispatch, call | Builds and pushes the image, then applies `.deploy/k8s-platform/` with the `K8S_*` secrets (kubeconfig in `K8S_TOKEN`, optional context in `K8S_KUBE_CONTEXT`); production only. Stops before the build when `K8S_CLUSTER_SOURCE` names a platform-managed cluster (anything but `custom-kubeconfig`; unset = a repository set up by hand, allowed) or `K8S_TOKEN` is missing. When `deploy_prod.yaml` calls it, its job runs only if the variable `GHA_K8S_DEPLOY_ENABLED` is `true`. |
 
 The data repository is read at build time, so every build gets it:
@@ -136,11 +144,11 @@ The data repository is read at build time, so every build gets it:
 | Name | Kind | |
 |---|---|---|
 | `DATA_REPOSITORY_URL` | variable | The data repository's https clone URL, no credentials. Unset = the committed content. |
-| `GH_TOKEN` | secret | Read token for a private data repository (`deploy_vercel.yaml`, `deploy_k8s.yaml`). |
+| `GH_TOKEN` | secret | Read token for a private data repository (`deploy_vercel.yaml`, `deploy_k8s.yaml`, `deploy_cloudflare.yaml`). |
 | `DATA_REPOSITORY_TOKEN` | secret | The same for `k8s-build.yml`, under a name of its own so that a broader `GH_TOKEN` a builder may hold never reaches the build. Ever Works does not set it: give it a token that can only read this site's data repository. |
-| `EVER_WORKS_SITE_GIT_TOKEN_URL`, `EVER_WORKS_SITE_GIT_TOKEN_SECRET` | secrets | The Ever Works token broker (all three workflows). |
-| `DATA_REPOSITORY_REQUIRED` | variable | `true`: an image build that cannot fetch the data repository fails instead of publishing the committed content. |
-| `SITE_URL` | variable | The public base URL rendered into the pages (production image only in `k8s-build.yml`). |
+| `EVER_WORKS_SITE_GIT_TOKEN_URL`, `EVER_WORKS_SITE_GIT_TOKEN_SECRET` | secrets | The Ever Works token broker (all four workflows). |
+| `DATA_REPOSITORY_REQUIRED` | variable | `true`: an image build or a Cloudflare deploy that cannot fetch the data repository fails instead of publishing the committed content. |
+| `SITE_URL` | variable | The public base URL rendered into the pages (production image only in `k8s-build.yml`; `deploy_cloudflare.yaml` uses `https://<CLOUDFLARE_HOSTNAME>` instead). |
 
 `deploy_k8s.yaml` pushes the image to the registry the `K8S_REGISTRY_KIND` secret names (`github`,
 the default, with the workflow's own token; `dockerhub` or `generic` with the secrets below) and,
