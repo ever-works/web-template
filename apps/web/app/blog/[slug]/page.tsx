@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { markdownUrl } from '@/lib/links';
 import { getAllPosts, getPost, formatDate } from '@/lib/blog';
 import { Container } from '@/components/ui/container';
 import { staticSlugParams } from '@/lib/static-export';
@@ -48,7 +49,9 @@ export default async function BlogPostPage({ params }: { params: Promise<{ slug:
         <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">{post.title}</h1>
         {post.description && <p className="mt-4 text-lg text-muted-foreground">{post.description}</p>}
         <div className="prose mt-10 max-w-none">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{post.content}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={markdownUrl}>
+            {post.content}
+          </ReactMarkdown>
         </div>
       </Container>
     </article>
