@@ -1,6 +1,10 @@
 import type { MetadataRoute } from 'next';
 import { siteConfig } from '@/lib/site';
 
+// Rendered at build time (it already is); the static export build
+// (STATIC_EXPORT=true, next.config.ts) requires saying so.
+export const dynamic = 'force-static';
+
 export default function robots(): MetadataRoute.Robots {
   const base = siteConfig.url.replace(/\/$/, '');
   return {

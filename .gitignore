@@ -10,6 +10,10 @@ dist
 build
 .turbo
 
+# Cloudflare deploy (.github/workflows/deploy_cloudflare.yaml writes the config; wrangler keeps its state here)
+wrangler.deploy.json
+.wrangler
+
 # env
 .env
 .env*.local

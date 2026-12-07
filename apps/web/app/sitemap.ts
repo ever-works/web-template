@@ -4,6 +4,10 @@ import { getAllPosts } from '@/lib/blog';
 import { hasPricingPage } from '@/lib/sections';
 import { getAllPages, getPageSections, PAGES_INDEX_HREF } from '@/lib/pages';
 
+// Rendered at build time (it already is); the static export build
+// (STATIC_EXPORT=true, next.config.ts) requires saying so.
+export const dynamic = 'force-static';
+
 export default function sitemap(): MetadataRoute.Sitemap {
   const base = siteConfig.url.replace(/\/$/, '');
   const staticRoutes = ['', '/about', '/pricing', '/contact', '/blog']

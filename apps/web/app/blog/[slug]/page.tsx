@@ -6,13 +6,14 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { getAllPosts, getPost, formatDate } from '@/lib/blog';
 import { Container } from '@/components/ui/container';
+import { staticSlugParams } from '@/lib/static-export';
 
 // Posts are read at build time (from content/blog or the data repository);
 // any other /blog/<slug> is a 404 instead of a render from the server's files.
 export const dynamicParams = false;
 
 export function generateStaticParams() {
-  return getAllPosts().map((p) => ({ slug: p.slug }));
+  return staticSlugParams(getAllPosts().map((p) => ({ slug: p.slug })));
 }
 
 export async function generateMetadata({
