@@ -74,7 +74,7 @@ export function SiteFooter() {
         <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-border pt-8 sm:flex-row">
           <p className="text-sm text-muted-foreground">{siteConfig.footer.legal}</p>
           <div className="flex gap-5">
-            {siteConfig.footer.social.map((s) => (
+            {liveLinks(siteConfig.footer.social).map((s) => (
               <a
                 key={s.label}
                 href={s.href}

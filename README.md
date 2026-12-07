@@ -64,6 +64,13 @@ pnpm --filter @ever-works/web start
    the footer under "Pages" and, as far as there is room, in the header menu.
 5. Wire the contact form in **`apps/web/components/contact-form.tsx`** to your email/endpoint.
 
+The site never renders a `javascript:`, `vbscript:` or `data:` link from its copy or its Markdown
+(`apps/web/lib/links.ts`; React itself blocks only `javascript:`). The scheme is read as a browser
+reads it: in any case, after leading spaces and control characters, with tabs and line breaks removed.
+Such a link in `lib/site.config.ts` is left out of the page; in a post or page it goes nowhere
+(`href=""`). Markdown links keep relative, http(s), mailto, `tel:`, `sms:`, irc(s) and xmpp URLs, and
+any other scheme goes nowhere too.
+
 ## Content from a data repository
 
 Set **`DATA_REPOSITORY`** and the build reads the site's copy, posts and pages from that Git
@@ -84,6 +91,7 @@ What the build reads:
   site keeps `SITE_URL`), plus `kind` (`blog`, `website`, `knowledge-base` or `landing-page`) and
   `author` (the byline of a blog's posts). Each key it sets replaces the committed value; a key it
   leaves out, or sets with the wrong shape, keeps the committed value (and the build log says so).
+  A link (`href`) that is a `javascript:`, `vbscript:` or `data:` URL counts as a wrong shape.
   `about` is the exception: without it, the About page shows the built-in story.
 - **`data/<slug>/<slug>.yml`** + **`<slug>.md`**: one entry per folder (`name`, `description`,
   `updated_at`, `order`, `category`; the body in the `.md` file). A blog's entries are its posts
@@ -106,6 +114,8 @@ With the `Dockerfile`, pass `--build-arg DATA_REPOSITORY=...` and the token as a
 `site_git_token_secret`. Docker cannot see a change in the data repository itself: on a builder with
 a layer cache, also pass `--build-arg DATA_REPOSITORY_REF=<commit>` (or `--no-cache-filter
 installer`), or an unchanged site repository can reuse an earlier build with older content.
+`.dockerignore` keeps every `.env*` file but `.env.example` out of the build context, so a token in
+`.env.local` or `.env.production` never reaches the builder: pass values as build-args or secrets.
 
 ## Deploy
 
@@ -123,7 +133,8 @@ Every route is rendered at build time, so the site also builds as plain files fo
 `deploy_cloudflare.yaml` publishes it on Cloudflare Workers Static Assets; see
 [docs/cloudflare-deploy.md](./docs/cloudflare-deploy.md). Its helper scripts in `.github/scripts` and their tests
 (`pnpm test:scripts`) are TypeScript that Node runs as is, which needs Node 22.18 or newer (`.nvmrc` pins the
-version the workflows use).
+version the workflows use). `pnpm test:scripts` also runs the tests of `apps/web/scripts/prune-not-found.cjs`
+and of the link checks (`apps/web/lib/links.ts`).
 
 ### Workflows
 
