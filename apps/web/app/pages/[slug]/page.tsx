@@ -14,6 +14,7 @@ import { Container } from '@/components/ui/container';
 import { Cta } from '@/components/sections/cta';
 import { PageList } from '@/components/page-list';
 import { cn } from '@/lib/utils';
+import { staticSlugParams } from '@/lib/static-export';
 
 /** How many other pages of its section a page links to at its end. */
 const MORE_IN_SECTION = 5;
@@ -22,7 +23,7 @@ const MORE_IN_SECTION = 5;
 export const dynamicParams = false;
 
 export function generateStaticParams() {
-  return getAllPages().map((page) => ({ slug: page.slug }));
+  return staticSlugParams(getAllPages().map((page) => ({ slug: page.slug })));
 }
 
 export async function generateMetadata({
